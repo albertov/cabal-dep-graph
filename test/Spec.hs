@@ -75,8 +75,8 @@ import Control.Exception (evaluate)
 import Control.Monad (forM_)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
-import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.ByteString.Lazy qualified as BL
@@ -1973,19 +1973,19 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.Json RED tests
     -- -----------------------------------------------------------------------
-    -- | OUTPUT_MODES-FR-003: "The CLI SHALL support --json mode that emits
+    -- \| OUTPUT_MODES-FR-003: "The CLI SHALL support --json mode that emits
     -- machine-readable output with a stable, documented schema for each command.
     -- JSON outputs SHALL include all data available in terminal mode."
-    -- | OUTPUT_MODES-SC-006: "Given --json for ripple-report, Then output is
+    -- \| OUTPUT_MODES-SC-006: "Given --json for ripple-report, Then output is
     -- valid JSON containing all report data."
-    -- | OUTPUT_MODES-SC-007: "Given --json and piping to another tool, Then the
+    -- \| OUTPUT_MODES-SC-007: "Given --json and piping to another tool, Then the
     -- command emits only JSON to stdout and exits 0 on success."
     describe "CabalDepGraph.Output.Json" $ do
         -- -----------------------------------------------------------------------
         -- renderBlastRadiusResult
         -- -----------------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
         -- renderBlastRadiusResult must emit an object with keys "package",
         -- "count", and "packages".  The "packages" array must be sorted
         -- deterministically (ascending) — two packages "z" and "a" must
@@ -2036,7 +2036,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- renderWhyDependsResult
         -- -----------------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
         -- renderWhyDependsResult must emit an object with keys "source",
         -- "target", "paths", and "truncated".
         -- STUB: returns Null → all key lookups fail.
@@ -2091,7 +2091,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- renderDepthResult
         -- -----------------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
         -- renderDepthResult must emit an object with keys "depth" and
         -- "criticalPath".  depth=2 for a 3-package path [a,b,c].
         -- STUB: returns Null → all key lookups fail.
@@ -2127,7 +2127,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- renderHubScoreResult
         -- -----------------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
         -- renderHubScoreResult must emit an object with keys "package",
         -- "score", "fanIn", and "fanOut".
         -- fanIn=3, fanOut=4, score=3*4=12.
@@ -2167,7 +2167,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- renderGraphBuildResult (ParseClean)
         -- -----------------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
         -- renderGraphBuildResult for a ParseClean result must emit:
         -- { "graph": {"alpha": ["beta"], "beta": []},
         --   "cabalPaths": ["alpha.cabal","beta.cabal"],
@@ -2261,7 +2261,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 KeyMap.lookup "beta" g
                                     `shouldBe` Just (Aeson.Array mempty)
                             Just other ->
-                                 expectationFailure $
+                                expectationFailure $
                                     "expected graph Object but got: " <> show other
                             Nothing ->
                                 expectationFailure "missing 'graph' key"
@@ -2271,7 +2271,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- renderRippleReportResult
         -- -----------------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006: "Given --json for
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006: "Given --json for
         -- ripple-report, Then output is valid JSON containing all report data."
         -- Schema: { "summary": { "totalPackages", "totalEdges", "graphDepth",
         --           "totalRipple" }, "rows": [ { "name", "rippleScore",
@@ -2306,11 +2306,11 @@ spec = describe "CabalDepGraph scaffold" $ do
                 fixture = mkRippleReportResult summary [row1, row2]
                 result = renderRippleReportResult fixture
 
-            -- | OUTPUT_MODES-SC-006: top-level result is an object, not Null
+            -- \| OUTPUT_MODES-SC-006: top-level result is an object, not Null
             it "OUTPUT_MODES-SC-006: result is a JSON object (not Null)" $
                 result `shouldNotBe` Null
 
-            -- | OUTPUT_MODES-SC-006: top-level keys present
+            -- \| OUTPUT_MODES-SC-006: top-level keys present
             it "OUTPUT_MODES-SC-006: result has top-level key 'summary'" $
                 case result of
                     Aeson.Object obj ->
@@ -2323,7 +2323,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         KeyMap.member "rows" obj `shouldBe` True
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: summary sub-object keys
+            -- \| OUTPUT_MODES-SC-006: summary sub-object keys
             it "OUTPUT_MODES-SC-006: 'summary' has key 'totalPackages' = 2" $
                 case result of
                     Aeson.Object obj ->
@@ -2372,7 +2372,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'summary' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: rows array length
+            -- \| OUTPUT_MODES-SC-006: rows array length
             it "OUTPUT_MODES-SC-006: 'rows' array has exactly 2 entries" $
                 case result of
                     Aeson.Object obj ->
@@ -2385,7 +2385,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: first row is alpha (score 9 > beta score 4)
+            -- \| OUTPUT_MODES-SC-006: first row is alpha (score 9 > beta score 4)
             it "OUTPUT_MODES-SC-006: first row 'name' is 'alpha' (highest ripple score)" $
                 case result of
                     Aeson.Object obj ->
@@ -2401,7 +2401,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: second row is beta
+            -- \| OUTPUT_MODES-SC-006: second row is beta
             it "OUTPUT_MODES-SC-006: second row 'name' is 'beta'" $
                 case result of
                     Aeson.Object obj ->
@@ -2417,7 +2417,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: each row object has all required keys
+            -- \| OUTPUT_MODES-SC-006: each row object has all required keys
             it "OUTPUT_MODES-SC-006: first row has all required keys (name,rippleScore,blastRadius,modules,fanIn,fanOut)" $
                 case result of
                     Aeson.Object obj ->
@@ -2438,7 +2438,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: alpha row field values
+            -- \| OUTPUT_MODES-SC-006: alpha row field values
             it "OUTPUT_MODES-SC-006: alpha row has rippleScore=9, blastRadius=3, modules=12, fanIn=2, fanOut=4" $
                 case result of
                     Aeson.Object obj ->
@@ -2458,7 +2458,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: exact top-level keyset — no undocumented keys
+            -- \| OUTPUT_MODES-SC-006: exact top-level keyset — no undocumented keys
             it "OUTPUT_MODES-SC-006: top-level keys are exactly {summary, rows}" $
                 case result of
                     Aeson.Object obj ->
@@ -2466,7 +2466,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             `shouldBe` sort ["summary", "rows"]
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: exact summary keyset — no undocumented keys
+            -- \| OUTPUT_MODES-SC-006: exact summary keyset — no undocumented keys
             it "OUTPUT_MODES-SC-006: summary keys are exactly {totalPackages,totalEdges,graphDepth,totalRipple}" $
                 case result of
                     Aeson.Object obj ->
@@ -2480,7 +2480,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'summary' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: exact row keyset for alpha (first row)
+            -- \| OUTPUT_MODES-SC-006: exact row keyset for alpha (first row)
             it "OUTPUT_MODES-SC-006: alpha row keys are exactly {name,rippleScore,blastRadius,modules,fanIn,fanOut}" $
                 case result of
                     Aeson.Object obj ->
@@ -2497,7 +2497,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: exact row keyset for beta (second row)
+            -- \| OUTPUT_MODES-SC-006: exact row keyset for beta (second row)
             it "OUTPUT_MODES-SC-006: beta row keys are exactly {name,rippleScore,blastRadius,modules,fanIn,fanOut}" $
                 case result of
                     Aeson.Object obj ->
@@ -2514,7 +2514,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: full value parity for beta row (second row)
+            -- \| OUTPUT_MODES-SC-006: full value parity for beta row (second row)
             it "OUTPUT_MODES-SC-006: beta row has name='beta', rippleScore=4, blastRadius=2, modules=8, fanIn=1, fanOut=3" $
                 case result of
                     Aeson.Object obj ->
@@ -2535,7 +2535,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: field type assertions for alpha row
+            -- \| OUTPUT_MODES-SC-006: field type assertions for alpha row
             -- 'name' must be String; numeric fields must be Number
             it "OUTPUT_MODES-SC-006: alpha row 'name' is a JSON String" $
                 case result of
@@ -2575,7 +2575,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-            -- | OUTPUT_MODES-SC-006: field type assertions for beta row
+            -- \| OUTPUT_MODES-SC-006: field type assertions for beta row
             it "OUTPUT_MODES-SC-006: beta row 'name' is a JSON String" $
                 case result of
                     Aeson.Object obj ->
@@ -2614,7 +2614,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
-        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006: "Given an empty rows
+        -- \| OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006: "Given an empty rows
         -- list, the rendered JSON still has the correct top-level shape with
         -- an empty 'rows' array."
         -- STUB: returns Null → all shape checks fail.
@@ -2629,11 +2629,11 @@ spec = describe "CabalDepGraph scaffold" $ do
                 emptyFixture = mkRippleReportResult emptySummary []
                 emptyResult = renderRippleReportResult emptyFixture
 
-            -- | OUTPUT_MODES-SC-006: result is still a JSON object when rows is empty
+            -- \| OUTPUT_MODES-SC-006: result is still a JSON object when rows is empty
             it "OUTPUT_MODES-SC-006: empty-rows result is a JSON object (not Null)" $
                 emptyResult `shouldNotBe` Null
 
-            -- | OUTPUT_MODES-SC-006: top-level shape still valid
+            -- \| OUTPUT_MODES-SC-006: top-level shape still valid
             it "OUTPUT_MODES-SC-006: empty-rows top-level keys are exactly {summary, rows}" $
                 case emptyResult of
                     Aeson.Object obj ->
@@ -2641,7 +2641,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             `shouldBe` sort ["summary", "rows"]
                     _ -> expectationFailure $ "expected Object but got: " <> show emptyResult
 
-            -- | OUTPUT_MODES-SC-006: 'rows' key is an empty JSON array
+            -- \| OUTPUT_MODES-SC-006: 'rows' key is an empty JSON array
             it "OUTPUT_MODES-SC-006: empty-rows 'rows' key is an empty JSON array" $
                 case emptyResult of
                     Aeson.Object obj ->
@@ -2774,7 +2774,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 "{\"count\":2,\"package\":\"foo\",\"packages\":[\"bar\",\"baz\"]}\n"
                     <> "{\"paths\":[[\"src-pkg\",\"tgt-pkg\"]],\"source\":\"src-pkg\",\"target\":\"tgt-pkg\",\"truncated\":false}\n"
 
-        -- | cabal-graph-9mb.9.1-FR-001: encodeJsonLine emits exactly 1 non-empty line
+        -- \| cabal-graph-9mb.9.1-FR-001: encodeJsonLine emits exactly 1 non-empty line
         -- ending with newline byte 0x0a, and the line decodes back to the source value.
         -- RED: stub returns "" → all assertions fail (0 lines, empty, can't last, decode fails).
         it "encodeJsonLine: exactly 1 non-empty line, last byte 0x0a, decodes to source value" $ do
@@ -2789,7 +2789,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Raw bytestring ends with '\n' (0x0a)
             BL.last encoded `shouldBe` 0x0a
 
-        -- | cabal-graph-9mb.9.1-FR-002: encodeJsonLines emits one line per value,
+        -- \| cabal-graph-9mb.9.1-FR-002: encodeJsonLines emits one line per value,
         -- newline byte count equals value count, final byte is 0x0a for non-empty input,
         -- and each line decodes to the corresponding source value in order.
         -- RED: stub returns "" → all assertions fail.
@@ -2808,18 +2808,18 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Final byte is newline for non-empty input
             BL.last encoded `shouldBe` 0x0a
 
-        -- | cabal-graph-9mb.9.1-FR-003: empty input produces empty bytestring.
+        -- \| cabal-graph-9mb.9.1-FR-003: empty input produces empty bytestring.
         -- This passes even on stub (stub returns ""), kept as boundary spec anchor.
         it "encodeJsonLines []: yields empty ByteString" $ do
             encodeJsonLines [] `shouldBe` BL.empty
 
-        -- | cabal-graph-9mb.9.1-FR-004: encodeJsonLine single-record exact golden bytes.
+        -- \| cabal-graph-9mb.9.1-FR-004: encodeJsonLine single-record exact golden bytes.
         -- Inline golden literal: stable field order inherited from renderBlastRadiusResult.
         -- RED: stub returns "" ≠ goldenSingle → fails.
         it "encodeJsonLine: single-record golden bytes match inline literal" $ do
             encodeJsonLine brVal `shouldBe` goldenSingle
 
-        -- | cabal-graph-9mb.9.1-FR-005: encodeJsonLines multi-record exact golden bytes.
+        -- \| cabal-graph-9mb.9.1-FR-005: encodeJsonLines multi-record exact golden bytes.
         -- Inline golden literal: brVal line then wdVal line, each terminated by \n.
         -- RED: stub returns "" ≠ goldenMulti → fails.
         it "encodeJsonLines: multi-record golden bytes match inline literal (order preserved)" $ do
@@ -2833,32 +2833,32 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- A) resolveColorMode behavior
         -- ----------------------------------------------------------------
         describe "resolveColorMode" $ do
-            -- | OUTPUT_MODES-SC-001: Auto + TTY + no NO_COLOR + normal TERM → Color
+            -- \| OUTPUT_MODES-SC-001: Auto + TTY + no NO_COLOR + normal TERM → Color
             it "OUTPUT_MODES-SC-001: Auto + tty=True + NO_COLOR=Nothing + TERM=xterm-256color => Color" $
                 resolveColorMode Auto True Nothing (Just "xterm-256color")
                     `shouldBe` Color
 
-            -- | OUTPUT_MODES-SC-003: Auto + not a TTY → NoColor (pipe fallback)
+            -- \| OUTPUT_MODES-SC-003: Auto + not a TTY → NoColor (pipe fallback)
             it "OUTPUT_MODES-SC-003: Auto + tty=False => NoColor" $
                 resolveColorMode Auto False Nothing Nothing
                     `shouldBe` NoColor
 
-            -- | OUTPUT_MODES-SC-004: Auto + NO_COLOR set → NoColor
+            -- \| OUTPUT_MODES-SC-004: Auto + NO_COLOR set → NoColor
             it "OUTPUT_MODES-SC-004: Auto + NO_COLOR=Just \"1\" => NoColor" $
                 resolveColorMode Auto True (Just "1") Nothing
                     `shouldBe` NoColor
 
-            -- | OUTPUT_MODES-SC-005: Auto + TERM=dumb → NoColor
+            -- \| OUTPUT_MODES-SC-005: Auto + TERM=dumb → NoColor
             it "OUTPUT_MODES-SC-005: Auto + TERM=Just \"dumb\" => NoColor" $
                 resolveColorMode Auto True Nothing (Just "dumb")
                     `shouldBe` NoColor
 
-            -- | OUTPUT_MODES-SC-002: Explicit NoColor stays NoColor regardless of TTY
+            -- \| OUTPUT_MODES-SC-002: Explicit NoColor stays NoColor regardless of TTY
             it "OUTPUT_MODES-SC-002: Explicit NoColor stays NoColor (tty=True ignored)" $
                 resolveColorMode NoColor True Nothing (Just "xterm-256color")
                     `shouldBe` NoColor
 
-            -- | OUTPUT_MODES-SC-001: Explicit Color stays Color
+            -- \| OUTPUT_MODES-SC-001: Explicit Color stays Color
             it "OUTPUT_MODES-SC-001: Explicit Color stays Color (tty=False ignored)" $
                 resolveColorMode Color False Nothing Nothing
                     `shouldBe` Color
@@ -2873,7 +2873,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 pkgB = mkPackageName "b"
                 pkgC = mkPackageName "c"
 
-            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
             -- Fixture: package=core, count=2, packages={a,b}
             -- STUB: returns "" → "" ≠ expected snapshot → fails.
             it "OUTPUT_MODES-FR-002: renderBlastRadiusTerminal NoColor snapshot (core,{a,b})" $
@@ -2885,7 +2885,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             <> "  b\n"
                  in result `shouldBe` expected
 
-            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
             -- Fixture: source=a, target=c, paths=[[a,b,c]], truncated=False
             -- STUB: returns "" → fails.
             it "OUTPUT_MODES-FR-002: renderWhyDependsTerminal NoColor snapshot (a->c via [a,b,c])" $
@@ -2896,7 +2896,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             <> "  Path 1: a -> b -> c\n"
                  in result `shouldBe` expected
 
-            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
             -- Fixture: depth=2, path=[a,b,c]
             -- STUB: returns "" → fails.
             it "OUTPUT_MODES-FR-002: renderDepthTerminal NoColor snapshot (depth=2, path=[a,b,c])" $
@@ -2907,7 +2907,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             <> "Critical path: a -> b -> c\n"
                  in result `shouldBe` expected
 
-            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
             -- Fixture: package=core, score=6, fanIn=2, fanOut=3
             -- STUB: returns "" → fails.
             it "OUTPUT_MODES-FR-002: renderHubScoreTerminal NoColor snapshot (core,score=6,fanIn=2,fanOut=3)" $
@@ -2919,7 +2919,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             <> "  Fan-out: 3\n"
                  in result `shouldBe` expected
 
-            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
             -- Fixture: 2 rows, summary totals
             -- STUB: returns "" → fails.
             it "OUTPUT_MODES-FR-002: renderRippleReportTerminal NoColor snapshot (2 rows)" $
@@ -2958,7 +2958,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             <> "beta   5       1      2        0       1\n"
                  in result `shouldBe` expected
 
-            -- | OUTPUT_MODES-SC-017: two calls with same fixture are byte-identical
+            -- \| OUTPUT_MODES-SC-017: two calls with same fixture are byte-identical
             it "OUTPUT_MODES-SC-017: renderRippleReportTerminal NoColor is deterministic (byte-identical)" $
                 let summary =
                         ReportSummary
@@ -2985,7 +2985,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- C) Color-mode shape check
         -- ----------------------------------------------------------------
         describe "color-mode shape" $ do
-            -- | OUTPUT_MODES-FR-001 / OUTPUT_MODES-SC-001
+            -- \| OUTPUT_MODES-FR-001 / OUTPUT_MODES-SC-001
             -- STUB: returns "" → no ANSI escapes → fails.
             it "OUTPUT_MODES-FR-001: renderRippleReportTerminal Color contains ANSI escape prefix" $
                 let summary =
@@ -3007,6 +3007,102 @@ spec = describe "CabalDepGraph scaffold" $ do
                     fixture = mkRippleReportResult summary [row]
                     result = renderRippleReportTerminal Color fixture
                  in T.isInfixOf "\ESC[" result `shouldBe` True
+
+            -- \| OUTPUT_MODES-FR-001 (adversarial): Color ripple output must contain
+            -- box-drawing characters (┌ or │), proving structure beyond plain-text wrapping.
+            -- cabal-graph-9mb.9.2: richer Color rendering requirement.
+            it "OUTPUT_MODES-FR-001: renderRippleReportTerminal Color contains box-drawing char (┌)" $
+                let summary =
+                        ReportSummary
+                            { rsTotalPackages = 1
+                            , rsTotalEdges = 0
+                            , rsGraphDepth = 0
+                            , rsTotalRipple = mkRippleScore 3
+                            }
+                    row =
+                        RippleReportRow
+                            { rrName = mkPackageName "solo"
+                            , rrRippleScore = mkRippleScore 3
+                            , rrBlastRadius = 0
+                            , rrModules = mkModuleCount 1
+                            , rrFanIn = 0
+                            , rrFanOut = 0
+                            }
+                    fixture = mkRippleReportResult summary [row]
+                    result = renderRippleReportTerminal Color fixture
+                 in T.isInfixOf "┌" result `shouldBe` True
+
+            -- \| OUTPUT_MODES-FR-001 (adversarial): Color ripple output must contain
+            -- a vertical bar box-drawing character (│), proving per-row structure.
+            -- cabal-graph-9mb.9.2: richer Color rendering requirement.
+            it "OUTPUT_MODES-FR-001: renderRippleReportTerminal Color contains box-drawing char (│)" $
+                let summary =
+                        ReportSummary
+                            { rsTotalPackages = 1
+                            , rsTotalEdges = 0
+                            , rsGraphDepth = 0
+                            , rsTotalRipple = mkRippleScore 5
+                            }
+                    row =
+                        RippleReportRow
+                            { rrName = mkPackageName "core"
+                            , rrRippleScore = mkRippleScore 5
+                            , rrBlastRadius = 1
+                            , rrModules = mkModuleCount 2
+                            , rrFanIn = 1
+                            , rrFanOut = 0
+                            }
+                    fixture = mkRippleReportResult summary [row]
+                    result = renderRippleReportTerminal Color fixture
+                 in T.isInfixOf "│" result `shouldBe` True
+
+            -- \| OUTPUT_MODES-FR-001 (adversarial): Color ripple output must contain
+            -- a visual ripple intensity glyph (sparkline block element ▁▂▃▄▅▆▇█).
+            -- cabal-graph-9mb.9.2: richer Color rendering requirement.
+            it "OUTPUT_MODES-FR-001: renderRippleReportTerminal Color contains sparkline ripple-intensity glyph" $
+                let summary =
+                        ReportSummary
+                            { rsTotalPackages = 2
+                            , rsTotalEdges = 1
+                            , rsGraphDepth = 1
+                            , rsTotalRipple = mkRippleScore 12
+                            }
+                    row1 =
+                        RippleReportRow
+                            { rrName = mkPackageName "heavy"
+                            , rrRippleScore = mkRippleScore 10
+                            , rrBlastRadius = 3
+                            , rrModules = mkModuleCount 5
+                            , rrFanIn = 2
+                            , rrFanOut = 1
+                            }
+                    row2 =
+                        RippleReportRow
+                            { rrName = mkPackageName "light"
+                            , rrRippleScore = mkRippleScore 2
+                            , rrBlastRadius = 1
+                            , rrModules = mkModuleCount 1
+                            , rrFanIn = 0
+                            , rrFanOut = 1
+                            }
+                    fixture = mkRippleReportResult summary [row1, row2]
+                    result = renderRippleReportTerminal Color fixture
+                    sparkChars = T.pack "▁▂▃▄▅▆▇█"
+                    containsAnyGlyph = T.any (`T.elem` sparkChars) result
+                 in containsAnyGlyph `shouldBe` True
+
+            -- \| OUTPUT_MODES-FR-001 (adversarial): Color output for blast-radius
+            -- must include box-drawing structural chars (┌ and │).
+            -- cabal-graph-9mb.9.2: simple renderers also get richer structure.
+            it "OUTPUT_MODES-FR-001: renderBlastRadiusTerminal Color contains box-drawing chars (┌ and │)" $
+                let fixture =
+                        mkBlastRadiusResult
+                            (mkPackageName "core")
+                            (Set.fromList [mkPackageName "a", mkPackageName "b"])
+                    result = renderBlastRadiusTerminal Color fixture
+                 in do
+                        T.isInfixOf "┌" result `shouldBe` True
+                        T.isInfixOf "│" result `shouldBe` True
 
 ------------------------------------------------------------------------
 
