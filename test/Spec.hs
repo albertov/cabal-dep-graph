@@ -1097,7 +1097,6 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- GRAPH_CONSTRUCTION-SC-004: HEAD revision reads correct content
     -- GRAPH_CONSTRUCTION-SC-005: different revisions yield different outcomes
     describe "CabalDepGraph.Build" $ do
-
         -- \| GRAPH_CONSTRUCTION-FR-001 + FR-002 + SC-004:
         -- A store with chain-a, chain-b, and an isolated .cabal file at HEAD
         -- yields:
@@ -1120,15 +1119,15 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Isolated package: only external dep 'base', no internal edges.
             -- Included to enforce FR-001 completeness: every .cabal in the store
             -- must be discovered and surfaced in gbrCabalPaths.
-            iso1Bytes   <- BS.readFile "test/fixtures/isolated/iso1.cabal"
-            let rev         = mkRev "HEAD"
-                cabalPathA  = "chain-a/chain-a.cabal"
-                cabalPathB  = "chain-b/chain-b.cabal"
+            iso1Bytes <- BS.readFile "test/fixtures/isolated/iso1.cabal"
+            let rev = mkRev "HEAD"
+                cabalPathA = "chain-a/chain-a.cabal"
+                cabalPathB = "chain-b/chain-b.cabal"
                 cabalPathIso = "iso/iso1.cabal"
                 store =
                     Map.fromList
-                        [ ((rev, cabalPathA),   chainABytes)
-                        , ((rev, cabalPathB),   chainBBytes)
+                        [ ((rev, cabalPathA), chainABytes)
+                        , ((rev, cabalPathB), chainBBytes)
                         , ((rev, cabalPathIso), iso1Bytes)
                         ]
                 ops = mockGitOps store
@@ -1137,11 +1136,11 @@ spec = describe "CabalDepGraph scaffold" $ do
                     expectationFailure $
                         "expected Right but got Left: " <> show err
                 Right result -> do
-                    let g            = gbrGraph result
-                        chainA       = mkPackageName "chain-a"
-                        chainB       = mkPackageName "chain-b"
-                        base         = mkPackageName "base"
-                        isolatedSolo = mkPackageName "isolated-1"
+                    let g = gbrGraph result
+                        chainA = mkPackageName "chain-a"
+                        chainB = mkPackageName "chain-b"
+                        base = mkPackageName "base"
+                        isolatedSolo = mkPackageName "isolated-solo"
                         -- FR-001 completeness: gbrCabalPaths must be exactly the
                         -- three paths present in the store (order-neutral).
                         expectedPaths =
@@ -1165,10 +1164,10 @@ spec = describe "CabalDepGraph scaffold" $ do
         --
         -- RED: stub always returns Right (empty graph), so Left is never produced.
         it "GRAPH_CONSTRUCTION-FR-002: malformed cabal in store yields Left CabalParseError with path and non-empty msg" $ do
-            let rev     = mkRev "HEAD"
+            let rev = mkRev "HEAD"
                 badPath = "bad/bad.cabal"
-                store   = Map.fromList [((rev, badPath), BC8.pack "not a valid cabal @@@@")]
-                ops     = mockGitOps store
+                store = Map.fromList [((rev, badPath), BC8.pack "not a valid cabal @@@@")]
+                ops = mockGitOps store
             case buildGraphAtRev ops rev of
                 Right _ ->
                     expectationFailure
@@ -1192,15 +1191,15 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "GRAPH_CONSTRUCTION-FR-002 adversarial: pipeline reads all discovered files (malformed file yields CabalParseError)" $ do
             chainABytes <- BS.readFile "test/fixtures/chain/a.cabal"
             chainBBytes <- BS.readFile "test/fixtures/chain/b.cabal"
-            let rev           = mkRev "HEAD"
-                cabalPathA    = "chain-a/chain-a.cabal"
-                cabalPathB    = "chain-b/chain-b.cabal"
+            let rev = mkRev "HEAD"
+                cabalPathA = "chain-a/chain-a.cabal"
+                cabalPathB = "chain-b/chain-b.cabal"
                 malformedPath = "bad/bad.cabal"
                 malformedBytes = BC8.pack "not a valid cabal file @@@@"
                 store =
                     Map.fromList
-                        [ ((rev, cabalPathA),    chainABytes)
-                        , ((rev, cabalPathB),    chainBBytes)
+                        [ ((rev, cabalPathA), chainABytes)
+                        , ((rev, cabalPathB), chainBBytes)
                         , ((rev, malformedPath), malformedBytes)
                         ]
                 ops = mockGitOps store
@@ -1238,14 +1237,14 @@ spec = describe "CabalDepGraph scaffold" $ do
                             , "  build-depends: base >=4.17 && <5"
                             , "  default-language: GHC2021"
                             ]
-                rev1  = mkRev "abc123"
-                rev2  = mkRev "def456"
+                rev1 = mkRev "abc123"
+                rev2 = mkRev "def456"
                 cabalPath = "chain-a/chain-a.cabal"
-                bPath     = "chain-b/chain-b.cabal"
+                bPath = "chain-b/chain-b.cabal"
                 store =
                     Map.fromList
                         [ ((rev1, cabalPath), chainABytes)
-                        , ((rev1, bPath),     chainBBytes)
+                        , ((rev1, bPath), chainBBytes)
                         , ((rev2, cabalPath), chainAv2Bytes)
                         ]
                 opsRev1 = mockGitOps store

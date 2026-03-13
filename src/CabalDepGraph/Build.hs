@@ -13,9 +13,12 @@ module CabalDepGraph.Build (
     buildGraphAtRev,
 ) where
 
-import CabalDepGraph.Git (GitOps)
+import CabalDepGraph.CabalParser (parseCabalFile)
+import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph, buildGraph)
-import CabalDepGraph.Types (AppError, Rev)
+import CabalDepGraph.Types (AppError (..), PackageInfo, Rev, peMessage, pePath)
+import Data.List (isSuffixOf)
+import qualified Data.Text as T
 import Prelude hiding (readFile)
 
 ------------------------------------------------------------------------
@@ -50,15 +53,53 @@ git operations (e.g. @GitMockError@ in tests, @Text@ in production).
 Returns @Left AppError@ on the first failure encountered:
   * @CabalParseError path msg@ when a .cabal file fails to parse.
   * @DuplicatePackage name p1 p2@ when two packages share a name.
+  * @GitError msg@ when a git operation fails.
 
 GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002
 GRAPH_CONSTRUCTION-SC-004 / GRAPH_CONSTRUCTION-SC-005
 -}
 buildGraphAtRev ::
+    (Show e) =>
     GitOps (Either e) ->
     Rev ->
     Either AppError GraphBuildResult
-buildGraphAtRev _ops _rev =
-    -- STUB: intentionally wrong — always returns an empty graph so
-    -- that RED tests fail on missing edges and missing parse errors.
-    Right (GraphBuildResult (either (error "impossible") id (buildGraph [])) [])
+buildGraphAtRev ops rev = do
+    -- FR-001: list all files at the revision
+    allFiles <-
+        mapLeft (GitError . T.pack . show) $
+            listFiles ops rev
+    -- FR-001: filter to .cabal paths in Haskell
+    let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
+    -- FR-002: read and parse each discovered cabal file
+    pkgs <- mapM (readAndParse ops rev) cabalPaths
+    -- Build the dependency graph from all parsed packages
+    graph <- buildGraph pkgs
+    pure (GraphBuildResult graph cabalPaths)
+
+{- | Read a single .cabal file at the given revision and parse it.
+
+Returns @Left (GitError ...)@ if the read fails, or
+@Left (CabalParseError path msg)@ if parsing fails.
+
+GRAPH_CONSTRUCTION-FR-002
+-}
+readAndParse ::
+    (Show e) =>
+    GitOps (Either e) ->
+    Rev ->
+    FilePath ->
+    Either AppError PackageInfo
+readAndParse ops rev path = do
+    bytes <-
+        mapLeft (GitError . T.pack . show) $
+            readFile ops rev path
+    mapLeft (\pe -> CabalParseError (pePath pe) (peMessage pe)) $
+        parseCabalFile path bytes
+
+------------------------------------------------------------------------
+-- Helpers
+------------------------------------------------------------------------
+
+mapLeft :: (a -> b) -> Either a c -> Either b c
+mapLeft f (Left a) = Left (f a)
+mapLeft _ (Right c) = Right c
