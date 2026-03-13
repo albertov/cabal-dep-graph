@@ -1510,7 +1510,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             piDRoot' = mkPI' "diamond-root" ["base", "diamond-left", "diamond-right"]
             diamondPackages = [piDCore', piDLeft', piDRight', piDRoot']
 
-        -- | WHY_DEPENDS-SC-001: direct dependency path (source directly depends on target).
+        -- \| WHY_DEPENDS-SC-001: direct dependency path (source directly depends on target).
         -- chain-a directly depends on chain-b → single path [[chain-a, chain-b]].
         -- STUB: returns [] paths → wdPaths assertion fails.
         it "WHY_DEPENDS-SC-001: direct path chain-a→chain-b is [[chain-a, chain-b]]" $
@@ -1523,12 +1523,13 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 "expected Right but got Left: " <> show err
                         Right result ->
                             wdPaths result
-                                `shouldBe` [ [ mkPackageName "chain-a"
-                                             , mkPackageName "chain-b"
-                                             ]
+                                `shouldBe` [
+                                               [ mkPackageName "chain-a"
+                                               , mkPackageName "chain-b"
+                                               ]
                                            ]
 
-        -- | WHY_DEPENDS-SC-002: two distinct transitive paths through a diamond.
+        -- \| WHY_DEPENDS-SC-002: two distinct transitive paths through a diamond.
         -- diamond-root → diamond-left → diamond-core  AND
         -- diamond-root → diamond-right → diamond-core
         -- Exact set equality: wdPaths must contain EXACTLY these two paths and no others.
@@ -1548,14 +1549,16 @@ spec = describe "CabalDepGraph scaffold" $ do
                             let paths = Set.fromList raw
                             let expectedPaths =
                                     Set.fromList
-                                        [ [ mkPackageName "diamond-root"
-                                          , mkPackageName "diamond-left"
-                                          , mkPackageName "diamond-core"
-                                          ]
-                                        , [ mkPackageName "diamond-root"
-                                          , mkPackageName "diamond-right"
-                                          , mkPackageName "diamond-core"
-                                          ]
+                                        [
+                                            [ mkPackageName "diamond-root"
+                                            , mkPackageName "diamond-left"
+                                            , mkPackageName "diamond-core"
+                                            ]
+                                        ,
+                                            [ mkPackageName "diamond-root"
+                                            , mkPackageName "diamond-right"
+                                            , mkPackageName "diamond-core"
+                                            ]
                                         ]
                             -- Raw list must contain exactly 2 entries.
                             length raw `shouldBe` 2
@@ -1564,7 +1567,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- Exact set equality: no missing paths, no extra paths.
                             paths `shouldBe` expectedPaths
 
-        -- | WHY_DEPENDS-SC-003: no dependency relationship → empty paths [].
+        -- \| WHY_DEPENDS-SC-003: no dependency relationship → empty paths [].
         -- chain-d has no path to chain-a (dependency direction is reversed).
         -- STUB: returns [] paths → passes accidentally; wdPaths == [] so this WOULD pass.
         -- To force a RED failure, assert wdPaths == [] AND check wdSource/wdTarget
@@ -1587,7 +1590,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Right result ->
                             wdPaths result `shouldBe` []
 
-        -- | WHY_DEPENDS-EDGE-001: same source and target → trivial path [[pkg]].
+        -- \| WHY_DEPENDS-EDGE-001: same source and target → trivial path [[pkg]].
         -- whyDepends chain-a chain-a must return [[chain-a]].
         -- STUB: returns [] paths → wdPaths assertion fails ([] ≠ [[chain-a]]).
         it "WHY_DEPENDS-EDGE-001: same source and target returns trivial path [[chain-a]]" $
@@ -1602,7 +1605,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             wdPaths result
                                 `shouldBe` [[mkPackageName "chain-a"]]
 
-        -- | WHY_DEPENDS-EDGE-001 (error case): unknown source package → Left UnknownPackage.
+        -- \| WHY_DEPENDS-EDGE-001 (error case): unknown source package → Left UnknownPackage.
         -- STUB: returns Left UnknownPackage for missing packages → this PASSES in RED.
         -- Included as explicit specification anchor for error boundary.
         it "WHY_DEPENDS-EDGE-001 (error): unknown source returns Left UnknownPackage" $
