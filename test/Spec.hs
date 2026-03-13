@@ -16,6 +16,14 @@ import CabalDepGraph.Output.Json (
     renderWhyDependsResult,
  )
 import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
+import CabalDepGraph.Output.Terminal (
+    renderBlastRadiusTerminal,
+    renderDepthTerminal,
+    renderHubScoreTerminal,
+    renderRippleReportTerminal,
+    renderWhyDependsTerminal,
+    resolveColorMode,
+ )
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -2816,6 +2824,190 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- RED: stub returns "" ≠ goldenMulti → fails.
         it "encodeJsonLines: multi-record golden bytes match inline literal (order preserved)" $ do
             encodeJsonLines [brVal, wdVal] `shouldBe` goldenMulti
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Output.Terminal RED tests  (cabal-graph-9mb.9.2)
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Output.Terminal" $ do
+        -- ----------------------------------------------------------------
+        -- A) resolveColorMode behavior
+        -- ----------------------------------------------------------------
+        describe "resolveColorMode" $ do
+            -- | OUTPUT_MODES-SC-001: Auto + TTY + no NO_COLOR + normal TERM → Color
+            it "OUTPUT_MODES-SC-001: Auto + tty=True + NO_COLOR=Nothing + TERM=xterm-256color => Color" $
+                resolveColorMode Auto True Nothing (Just "xterm-256color")
+                    `shouldBe` Color
+
+            -- | OUTPUT_MODES-SC-003: Auto + not a TTY → NoColor (pipe fallback)
+            it "OUTPUT_MODES-SC-003: Auto + tty=False => NoColor" $
+                resolveColorMode Auto False Nothing Nothing
+                    `shouldBe` NoColor
+
+            -- | OUTPUT_MODES-SC-004: Auto + NO_COLOR set → NoColor
+            it "OUTPUT_MODES-SC-004: Auto + NO_COLOR=Just \"1\" => NoColor" $
+                resolveColorMode Auto True (Just "1") Nothing
+                    `shouldBe` NoColor
+
+            -- | OUTPUT_MODES-SC-005: Auto + TERM=dumb → NoColor
+            it "OUTPUT_MODES-SC-005: Auto + TERM=Just \"dumb\" => NoColor" $
+                resolveColorMode Auto True Nothing (Just "dumb")
+                    `shouldBe` NoColor
+
+            -- | OUTPUT_MODES-SC-002: Explicit NoColor stays NoColor regardless of TTY
+            it "OUTPUT_MODES-SC-002: Explicit NoColor stays NoColor (tty=True ignored)" $
+                resolveColorMode NoColor True Nothing (Just "xterm-256color")
+                    `shouldBe` NoColor
+
+            -- | OUTPUT_MODES-SC-001: Explicit Color stays Color
+            it "OUTPUT_MODES-SC-001: Explicit Color stays Color (tty=False ignored)" $
+                resolveColorMode Color False Nothing Nothing
+                    `shouldBe` Color
+
+        -- ----------------------------------------------------------------
+        -- B) No-color deterministic snapshot tests
+        -- ----------------------------------------------------------------
+        describe "no-color snapshots" $ do
+            -- Shared fixtures
+            let corePackage = mkPackageName "core"
+                pkgA = mkPackageName "a"
+                pkgB = mkPackageName "b"
+                pkgC = mkPackageName "c"
+
+            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- Fixture: package=core, count=2, packages={a,b}
+            -- STUB: returns "" → "" ≠ expected snapshot → fails.
+            it "OUTPUT_MODES-FR-002: renderBlastRadiusTerminal NoColor snapshot (core,{a,b})" $
+                let fixture = mkBlastRadiusResult corePackage (Set.fromList [pkgA, pkgB])
+                    result = renderBlastRadiusTerminal NoColor fixture
+                    expected =
+                        "Blast radius for core: 2 package(s)\n"
+                            <> "  a\n"
+                            <> "  b\n"
+                 in result `shouldBe` expected
+
+            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- Fixture: source=a, target=c, paths=[[a,b,c]], truncated=False
+            -- STUB: returns "" → fails.
+            it "OUTPUT_MODES-FR-002: renderWhyDependsTerminal NoColor snapshot (a->c via [a,b,c])" $
+                let fixture = mkWhyDependsResult pkgA pkgC [[pkgA, pkgB, pkgC]] False
+                    result = renderWhyDependsTerminal NoColor fixture
+                    expected =
+                        "Why does a depend on c?\n"
+                            <> "  Path 1: a -> b -> c\n"
+                 in result `shouldBe` expected
+
+            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- Fixture: depth=2, path=[a,b,c]
+            -- STUB: returns "" → fails.
+            it "OUTPUT_MODES-FR-002: renderDepthTerminal NoColor snapshot (depth=2, path=[a,b,c])" $
+                let fixture = mkDepthResult [pkgA, pkgB, pkgC]
+                    result = renderDepthTerminal NoColor fixture
+                    expected =
+                        "Graph depth: 2\n"
+                            <> "Critical path: a -> b -> c\n"
+                 in result `shouldBe` expected
+
+            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- Fixture: package=core, score=6, fanIn=2, fanOut=3
+            -- STUB: returns "" → fails.
+            it "OUTPUT_MODES-FR-002: renderHubScoreTerminal NoColor snapshot (core,score=6,fanIn=2,fanOut=3)" $
+                let fixture = mkHubScoreResult corePackage 2 3
+                    result = renderHubScoreTerminal NoColor fixture
+                    expected =
+                        "Hub score for core: 6\n"
+                            <> "  Fan-in:  2\n"
+                            <> "  Fan-out: 3\n"
+                 in result `shouldBe` expected
+
+            -- | OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
+            -- Fixture: 2 rows, summary totals
+            -- STUB: returns "" → fails.
+            it "OUTPUT_MODES-FR-002: renderRippleReportTerminal NoColor snapshot (2 rows)" $
+                let summary =
+                        ReportSummary
+                            { rsTotalPackages = 3
+                            , rsTotalEdges = 2
+                            , rsGraphDepth = 1
+                            , rsTotalRipple = mkRippleScore 15
+                            }
+                    row1 =
+                        RippleReportRow
+                            { rrName = mkPackageName "alpha"
+                            , rrRippleScore = mkRippleScore 10
+                            , rrBlastRadius = 2
+                            , rrModules = mkModuleCount 4
+                            , rrFanIn = 1
+                            , rrFanOut = 2
+                            }
+                    row2 =
+                        RippleReportRow
+                            { rrName = mkPackageName "beta"
+                            , rrRippleScore = mkRippleScore 5
+                            , rrBlastRadius = 1
+                            , rrModules = mkModuleCount 2
+                            , rrFanIn = 0
+                            , rrFanOut = 1
+                            }
+                    fixture = mkRippleReportResult summary [row1, row2]
+                    result = renderRippleReportTerminal NoColor fixture
+                    expected =
+                        "Ripple Report\n"
+                            <> "Packages: 3  Edges: 2  Depth: 1  Total ripple: 15\n"
+                            <> "Name   Ripple  Blast  Modules  Fan-in  Fan-out\n"
+                            <> "alpha  10      2      4        1       2\n"
+                            <> "beta   5       1      2        0       1\n"
+                 in result `shouldBe` expected
+
+            -- | OUTPUT_MODES-SC-017: two calls with same fixture are byte-identical
+            it "OUTPUT_MODES-SC-017: renderRippleReportTerminal NoColor is deterministic (byte-identical)" $
+                let summary =
+                        ReportSummary
+                            { rsTotalPackages = 2
+                            , rsTotalEdges = 1
+                            , rsGraphDepth = 1
+                            , rsTotalRipple = mkRippleScore 7
+                            }
+                    row =
+                        RippleReportRow
+                            { rrName = mkPackageName "core"
+                            , rrRippleScore = mkRippleScore 7
+                            , rrBlastRadius = 1
+                            , rrModules = mkModuleCount 3
+                            , rrFanIn = 1
+                            , rrFanOut = 1
+                            }
+                    fixture = mkRippleReportResult summary [row]
+                    call1 = renderRippleReportTerminal NoColor fixture
+                    call2 = renderRippleReportTerminal NoColor fixture
+                 in call1 `shouldBe` call2
+
+        -- ----------------------------------------------------------------
+        -- C) Color-mode shape check
+        -- ----------------------------------------------------------------
+        describe "color-mode shape" $ do
+            -- | OUTPUT_MODES-FR-001 / OUTPUT_MODES-SC-001
+            -- STUB: returns "" → no ANSI escapes → fails.
+            it "OUTPUT_MODES-FR-001: renderRippleReportTerminal Color contains ANSI escape prefix" $
+                let summary =
+                        ReportSummary
+                            { rsTotalPackages = 1
+                            , rsTotalEdges = 0
+                            , rsGraphDepth = 0
+                            , rsTotalRipple = mkRippleScore 3
+                            }
+                    row =
+                        RippleReportRow
+                            { rrName = mkPackageName "solo"
+                            , rrRippleScore = mkRippleScore 3
+                            , rrBlastRadius = 0
+                            , rrModules = mkModuleCount 1
+                            , rrFanIn = 0
+                            , rrFanOut = 0
+                            }
+                    fixture = mkRippleReportResult summary [row]
+                    result = renderRippleReportTerminal Color fixture
+                 in T.isInfixOf "\ESC[" result `shouldBe` True
+
 ------------------------------------------------------------------------
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names

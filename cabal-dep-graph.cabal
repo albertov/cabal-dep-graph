@@ -27,6 +27,7 @@ library
     CabalDepGraph.Graph
     CabalDepGraph.Output.Json
     CabalDepGraph.Output.JsonLines
+    CabalDepGraph.Output.Terminal
     CabalDepGraph.Output.Types
     CabalDepGraph.Query.BlastRadius
     CabalDepGraph.Query.Depth
