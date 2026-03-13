@@ -100,11 +100,7 @@ data DeltaRange
 data Delta a = Delta
     { deltaBase :: !a
     , deltaHead :: !a
-    } deriving (Show, Eq)
-
--- RED: deliberately broken Functor — applies f to base for both fields.
-instance Functor Delta where
-    fmap f (Delta b _h) = Delta (f b) (f b)
+    } deriving (Show, Eq, Functor)
 
 -- | Annotation describing how a package changed between two revisions.
 data DeltaAnnotation
