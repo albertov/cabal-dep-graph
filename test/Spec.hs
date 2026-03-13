@@ -1532,8 +1532,9 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- diamond-root → diamond-left → diamond-core  AND
         -- diamond-root → diamond-right → diamond-core
         -- Exact set equality: wdPaths must contain EXACTLY these two paths and no others.
-        -- Cardinality assertion: exactly 2 distinct paths.
-        -- STUB: returns [] paths → both exact-equality and cardinality assertions fail.
+        -- Raw length: exactly 2 entries in the raw list (no duplicates).
+        -- No-duplicate guard: raw length must equal Set size (no silent duplicate paths).
+        -- STUB: returns [] paths → raw-length, no-duplicate, and exact-equality assertions fail.
         it "WHY_DEPENDS-SC-002: diamond root→core paths are exactly {[root,left,core],[root,right,core]} (cardinality=2)" $
             case buildGraph diamondPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
@@ -1543,7 +1544,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected Right but got Left: " <> show err
                         Right result -> do
-                            let paths = Set.fromList (wdPaths result)
+                            let raw = wdPaths result
+                            let paths = Set.fromList raw
                             let expectedPaths =
                                     Set.fromList
                                         [ [ mkPackageName "diamond-root"
@@ -1555,10 +1557,12 @@ spec = describe "CabalDepGraph scaffold" $ do
                                           , mkPackageName "diamond-core"
                                           ]
                                         ]
+                            -- Raw list must contain exactly 2 entries.
+                            length raw `shouldBe` 2
+                            -- No duplicates: raw length must equal deduplicated Set size.
+                            length raw `shouldBe` Set.size (Set.fromList raw)
                             -- Exact set equality: no missing paths, no extra paths.
                             paths `shouldBe` expectedPaths
-                            -- Cardinality: exactly 2 distinct paths.
-                            Set.size paths `shouldBe` 2
 
         -- | WHY_DEPENDS-SC-003: no dependency relationship → empty paths [].
         -- chain-d has no path to chain-a (dependency direction is reversed).
