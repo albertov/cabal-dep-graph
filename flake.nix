@@ -22,7 +22,7 @@
       # as explicit attributes, but nixpkgs 25.11 only ships ghc94 (≡ 9.4.8)
       # and ghc948. This shim overlay aliases the missing attrs to ghc94 so the
       # bootstrap resolver finds a usable stage-0 compiler.
-      bootstrapShim = _final: prev: {
+      bootstrapShim = final: prev: {
         haskell = prev.haskell // {
           compiler = prev.haskell.compiler // {
             ghc945 = prev.haskell.compiler.ghc94;

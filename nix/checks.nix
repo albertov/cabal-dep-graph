@@ -1,4 +1,4 @@
-{ project, treefmtEval, pkgs, self }:
+{ project, treefmtEval, self }:
 
 let
   flake = project.flake { };

@@ -1,42 +1,53 @@
-module CabalDepGraph.Types
-    ( -- * Rev
-      Rev
-    , mkRev
-    , unRev
-      -- * CommitSHA
-    , CommitSHA
-    , mkCommitSHA
-    , unCommitSHA
-      -- * PackageName
-    , PackageName
-    , mkPackageName
-    , unPackageName
-      -- * ModuleCount
-    , ModuleCount
-    , mkModuleCount
-    , unModuleCount
-      -- * DeltaRange
-    , DeltaRange (..)
-      -- * Delta
-    , Delta (..)
-      -- * DeltaAnnotation
-    , DeltaAnnotation (..)
-      -- * EvolutionRange
-    , EvolutionRange (..)
-      -- * EvolutionPoint
-    , EvolutionPoint (..)
-      -- * LintConfig
-    , LintConfig (..)
-      -- * LintViolation
-    , LintViolation (..)
-      -- * AppError
-    , AppError (..)
-    ) where
+module CabalDepGraph.Types (
+    -- * Rev
+    Rev,
+    mkRev,
+    unRev,
+
+    -- * CommitSHA
+    CommitSHA,
+    mkCommitSHA,
+    unCommitSHA,
+
+    -- * PackageName
+    PackageName,
+    mkPackageName,
+    unPackageName,
+
+    -- * ModuleCount
+    ModuleCount,
+    mkModuleCount,
+    unModuleCount,
+
+    -- * DeltaRange
+    DeltaRange (..),
+
+    -- * Delta
+    Delta (..),
+
+    -- * DeltaAnnotation
+    DeltaAnnotation (..),
+
+    -- * EvolutionRange
+    EvolutionRange (..),
+
+    -- * EvolutionPoint
+    EvolutionPoint (..),
+
+    -- * LintConfig
+    LintConfig (..),
+
+    -- * LintViolation
+    LintViolation (..),
+
+    -- * AppError
+    AppError (..),
+) where
 
 import Data.Char (isDigit)
 import Data.Text (Text)
-import Data.Time.Clock (UTCTime)
 import qualified Data.Text as T
+import Data.Time.Clock (UTCTime)
 
 ------------------------------------------------------------------------
 -- Core opaque newtypes
@@ -60,8 +71,9 @@ mkRev = Rev
 unRev :: Rev -> Text
 unRev (Rev t) = t
 
--- | Validate and construct a 'CommitSHA'.
--- Accepts exactly 40 lowercase hex characters ([0-9a-f]).
+{- | Validate and construct a 'CommitSHA'.
+Accepts exactly 40 lowercase hex characters ([0-9a-f]).
+-}
 mkCommitSHA :: Text -> Either String CommitSHA
 mkCommitSHA t
     | T.length t == 40 && T.all isLowerHex t = Right (CommitSHA t)
@@ -100,7 +112,8 @@ data DeltaRange
 data Delta a = Delta
     { deltaBase :: !a
     , deltaHead :: !a
-    } deriving (Show, Eq, Functor)
+    }
+    deriving (Show, Eq, Functor)
 
 -- | Annotation describing how a package changed between two revisions.
 data DeltaAnnotation
@@ -117,15 +130,17 @@ data DeltaAnnotation
 -- | A range of revisions to analyse for evolution.
 data EvolutionRange = EvolutionRange
     { erFrom :: !Rev
-    , erTo   :: !Rev
-    } deriving (Show, Eq)
+    , erTo :: !Rev
+    }
+    deriving (Show, Eq)
 
 -- | A single point in a package's evolution timeline.
 data EvolutionPoint a = EvolutionPoint
     { epCommit :: !CommitSHA
-    , epDate   :: !UTCTime
-    , epValue  :: !a
-    } deriving (Show, Eq, Functor)
+    , epDate :: !UTCTime
+    , epValue :: !a
+    }
+    deriving (Show, Eq, Functor)
 
 ------------------------------------------------------------------------
 -- Lint types
@@ -134,18 +149,20 @@ data EvolutionPoint a = EvolutionPoint
 -- | Threshold configuration for lint checks.
 data LintConfig = LintConfig
     { lcMaxRippleScore :: !(Maybe Int)
-    , lcMaxDepWeight   :: !(Maybe Int)
-    , lcMaxDepth       :: !(Maybe Int)
-    , lcMaxIncrease    :: !(Maybe Int)
-    } deriving (Show, Eq)
+    , lcMaxDepWeight :: !(Maybe Int)
+    , lcMaxDepth :: !(Maybe Int)
+    , lcMaxIncrease :: !(Maybe Int)
+    }
+    deriving (Show, Eq)
 
 -- | A single lint violation for a package.
 data LintViolation = LintViolation
-    { lvPackage   :: !PackageName
-    , lvMetric    :: !Text
-    , lvActual    :: !Int
+    { lvPackage :: !PackageName
+    , lvMetric :: !Text
+    , lvActual :: !Int
     , lvThreshold :: !Int
-    } deriving (Show, Eq)
+    }
+    deriving (Show, Eq)
 
 ------------------------------------------------------------------------
 -- Application errors

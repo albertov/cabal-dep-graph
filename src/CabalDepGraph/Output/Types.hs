@@ -1,9 +1,10 @@
-module CabalDepGraph.Output.Types
-    ( -- * OutputFormat
-      OutputFormat (..)
-      -- * ColorMode
-    , ColorMode (..)
-    ) where
+module CabalDepGraph.Output.Types (
+    -- * OutputFormat
+    OutputFormat (..),
+
+    -- * ColorMode
+    ColorMode (..),
+) where
 
 -- | How to render output.
 data OutputFormat
