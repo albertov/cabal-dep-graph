@@ -116,7 +116,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- CabalDepGraph.CabalParser RED tests
     -- -----------------------------------------------------------------------
     describe "CabalDepGraph.CabalParser" $ do
-        -- | GRAPH_CONSTRUCTION-SC-006: well-formed cabal files parse successfully.
+        -- \| GRAPH_CONSTRUCTION-SC-006: well-formed cabal files parse successfully.
         -- RED: stub returns placeholder PackageInfo, so name assertion fails.
         it "GRAPH_CONSTRUCTION-SC-006: chain/a.cabal parses to Right PackageInfo with correct name" $ do
             bytes <- BS.readFile "test/fixtures/chain/a.cabal"
@@ -127,7 +127,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right info ->
                     piName info `shouldBe` mkPackageName "chain-a"
 
-        -- | GRAPH_CONSTRUCTION-SC-007 + FR-003: malformed cabal yields Left
+        -- \| GRAPH_CONSTRUCTION-SC-007 + FR-003: malformed cabal yields Left
         -- ParseError carrying the original file path and non-empty details.
         -- RED: stub returns Right for any non-empty path, so this fails.
         it "GRAPH_CONSTRUCTION-SC-007+FR-003: malformed bytes yield Left ParseError with file path" $ do
@@ -140,7 +140,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     pePath err `shouldBe` fp
                     T.null (peMessage err) `shouldBe` False
 
-        -- | GRAPH_CONSTRUCTION-SC-008 + SC-009 + FR-004: library deps AND
+        -- \| GRAPH_CONSTRUCTION-SC-008 + SC-009 + FR-004: library deps AND
         -- conditional deps collected for chain/a.
         -- chain/a library depends on: base, chain-b; conditional (flag dev):
         -- pretty-simple.
@@ -158,7 +158,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- SC-009: conditional (flag-gated) dep must also be collected
                     Set.member (mkPackageName "pretty-simple") deps `shouldBe` True
 
-        -- | GRAPH_CONSTRUCTION-SC-010 + FR-004: test-suite deps included.
+        -- \| GRAPH_CONSTRUCTION-SC-010 + FR-004: test-suite deps included.
         -- chain/c test-suite depends on: base, chain-c.
         -- RED: stub sets piDependencies = Set.empty → missing.
         it "GRAPH_CONSTRUCTION-SC-010+FR-004: chain/c deps include base and chain-c (test-suite)" $ do
@@ -172,7 +172,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     Set.member (mkPackageName "base") deps `shouldBe` True
                     Set.member (mkPackageName "chain-c") deps `shouldBe` True
 
-        -- | GRAPH_CONSTRUCTION-SC-013 + FR-006: module count sums all
+        -- \| GRAPH_CONSTRUCTION-SC-013 + FR-006: module count sums all
         -- components; chain/c library has exposed-modules + other-modules = 2.
         -- RED: stub returns mkModuleCount 0 → assertion fails.
         it "GRAPH_CONSTRUCTION-SC-013+FR-006: chain/c module count is 2" $ do
@@ -184,7 +184,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right info ->
                     unModuleCount (piModuleCount info) `shouldBe` 2
 
-        -- | GRAPH_CONSTRUCTION-SC-014 + FR-006: no module declarations → count
+        -- \| GRAPH_CONSTRUCTION-SC-014 + FR-006: no module declarations → count
         -- is zero; chain/d library has neither exposed-modules nor other-modules.
         -- RED: stub also returns 0 but for the wrong reason — the GREEN impl
         -- must derive it from actual content.  This test PASSES in RED but is
@@ -198,7 +198,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right info ->
                     unModuleCount (piModuleCount info) `shouldBe` 0
 
-        -- | GRAPH_CONSTRUCTION-FR-004: executable + sublibrary + benchmark deps
+        -- \| GRAPH_CONSTRUCTION-FR-004: executable + sublibrary + benchmark deps
         -- must all be collected, not just library deps.
         --
         -- Synthetic multi-component cabal file (in-memory, no file I/O):
@@ -235,7 +235,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- FR-004 adversarial: conditional dep in non-library component (benchmark)
                     Set.member (mkPackageName "statistics") deps `shouldBe` True
 
-        -- | GRAPH_CONSTRUCTION-FR-006: module count = sum of exposed-modules +
+        -- \| GRAPH_CONSTRUCTION-FR-006: module count = sum of exposed-modules +
         -- other-modules across ALL components (library, sublibrary, executable,
         -- test-suite, benchmark).
         --
@@ -882,21 +882,22 @@ mkSampleRow name score =
         , rrFanOut = 0
         }
 
--- | Synthetic multi-component cabal bytestring used by FR-004 and FR-006 tests.
---
--- Components and their declared modules (for FR-006 total = 7):
---   library          exposed: MultiComp.A, MultiComp.B  other: MultiComp.Internal  → 3
---   library internal exposed: MultiComp.Sub                                         → 1
---   executable myexe other-modules: MultiComp.ExeHelper                             → 1  ← adversarial
---   test-suite mytest other: MultiComp.TestHelper                                   → 1
---   benchmark mybench other-modules: MultiComp.BenchHelper                          → 1  ← adversarial
---   Total: 3 + 1 + 1 + 1 + 1 = 7
---
--- Dependencies across all components (for FR-004):
---   base, text (library); bytestring (sublibrary); optparse-applicative (exe);
---   hspec (test-suite); criterion (benchmark);
---   deepseq   (conditional in library, flag-gated);
---   statistics (conditional in benchmark, flag-gated — non-library adversarial).
+{- | Synthetic multi-component cabal bytestring used by FR-004 and FR-006 tests.
+
+Components and their declared modules (for FR-006 total = 7):
+  library          exposed: MultiComp.A, MultiComp.B  other: MultiComp.Internal  → 3
+  library internal exposed: MultiComp.Sub                                         → 1
+  executable myexe other-modules: MultiComp.ExeHelper                             → 1  ← adversarial
+  test-suite mytest other: MultiComp.TestHelper                                   → 1
+  benchmark mybench other-modules: MultiComp.BenchHelper                          → 1  ← adversarial
+  Total: 3 + 1 + 1 + 1 + 1 = 7
+
+Dependencies across all components (for FR-004):
+  base, text (library); bytestring (sublibrary); optparse-applicative (exe);
+  hspec (test-suite); criterion (benchmark);
+  deepseq   (conditional in library, flag-gated);
+  statistics (conditional in benchmark, flag-gated — non-library adversarial).
+-}
 multiComponentCabalBytes :: BS.ByteString
 multiComponentCabalBytes =
     BC8.pack $
