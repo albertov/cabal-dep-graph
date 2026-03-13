@@ -1099,19 +1099,37 @@ spec = describe "CabalDepGraph scaffold" $ do
     describe "CabalDepGraph.Build" $ do
 
         -- \| GRAPH_CONSTRUCTION-FR-001 + FR-002 + SC-004:
-        -- A store with chain-a and chain-b .cabal bytes at HEAD yields a graph
-        -- with the internal edge chain-a -> chain-b, and excludes external dep 'base'.
+        -- A store with chain-a, chain-b, and an isolated .cabal file at HEAD
+        -- yields:
+        --   (a) a graph with the internal edge chain-a -> chain-b;
+        --   (b) external dep 'base' absent as a graph node;
+        --   (c) the isolated package present as a node with empty outgoing deps;
+        --   (d) gbrCabalPaths is exactly the set of .cabal paths in the store
+        --       (completeness — adversarial FR-001 refinement).
         --
-        -- RED: stub returns an empty graph, so outgoingDeps is Nothing and the
-        -- edge assertion fails.
-        it "GRAPH_CONSTRUCTION-FR-001+FR-002+SC-004: pipeline at HEAD produces graph with chain-a->chain-b edge" $ do
+        -- The isolated package has no internal deps, so its outgoing adjacency
+        -- must be exactly Set.empty once the pipeline is implemented.
+        --
+        -- RED: stub returns an empty graph and gbrCabalPaths = [], so:
+        --   • outgoingDeps g chainA == Nothing  (edge assertion fails)
+        --   • gbrCabalPaths set-equality fails  ([] /= expected 3-element set)
+        --   • outgoingDeps g isolatedSolo == Nothing (isolated node absent)
+        it "GRAPH_CONSTRUCTION-FR-001+FR-002+SC-004: pipeline at HEAD produces graph with chain-a->chain-b edge, discovers all .cabal paths, and includes isolated node" $ do
             chainABytes <- BS.readFile "test/fixtures/chain/a.cabal"
             chainBBytes <- BS.readFile "test/fixtures/chain/b.cabal"
-            let rev = mkRev "HEAD"
+            -- Isolated package: only external dep 'base', no internal edges.
+            -- Included to enforce FR-001 completeness: every .cabal in the store
+            -- must be discovered and surfaced in gbrCabalPaths.
+            iso1Bytes   <- BS.readFile "test/fixtures/isolated/iso1.cabal"
+            let rev         = mkRev "HEAD"
+                cabalPathA  = "chain-a/chain-a.cabal"
+                cabalPathB  = "chain-b/chain-b.cabal"
+                cabalPathIso = "iso/iso1.cabal"
                 store =
                     Map.fromList
-                        [ ((rev, "chain-a/chain-a.cabal"), chainABytes)
-                        , ((rev, "chain-b/chain-b.cabal"), chainBBytes)
+                        [ ((rev, cabalPathA),   chainABytes)
+                        , ((rev, cabalPathB),   chainBBytes)
+                        , ((rev, cabalPathIso), iso1Bytes)
                         ]
                 ops = mockGitOps store
             case buildGraphAtRev ops rev of
@@ -1119,15 +1137,27 @@ spec = describe "CabalDepGraph scaffold" $ do
                     expectationFailure $
                         "expected Right but got Left: " <> show err
                 Right result -> do
-                    let g = gbrGraph result
-                        chainA = mkPackageName "chain-a"
-                        chainB = mkPackageName "chain-b"
-                        base   = mkPackageName "base"
+                    let g            = gbrGraph result
+                        chainA       = mkPackageName "chain-a"
+                        chainB       = mkPackageName "chain-b"
+                        base         = mkPackageName "base"
+                        isolatedSolo = mkPackageName "isolated-1"
+                        -- FR-001 completeness: gbrCabalPaths must be exactly the
+                        -- three paths present in the store (order-neutral).
+                        expectedPaths =
+                            Set.fromList [cabalPathA, cabalPathB, cabalPathIso]
+                        actualPaths =
+                            Set.fromList (gbrCabalPaths result)
+                    -- FR-001: discovered cabal paths must equal expected set exactly
+                    actualPaths `shouldBe` expectedPaths
                     -- FR-001 + FR-002: edge chain-a -> chain-b must exist (internal dep)
                     outgoingDeps g chainA
                         `shouldBe` Just (Set.singleton chainB)
                     -- SC-004: external dep 'base' must NOT appear as a graph node
                     outgoingDeps g base `shouldBe` Nothing
+                    -- FR-001 completeness: isolated package must be a node
+                    -- with empty outgoing deps (no internal deps in iso1.cabal)
+                    outgoingDeps g isolatedSolo `shouldBe` Just Set.empty
 
         -- \| GRAPH_CONSTRUCTION-FR-002 (malformed cabal):
         -- A store containing a malformed .cabal file at HEAD yields
