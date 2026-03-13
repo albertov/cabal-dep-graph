@@ -5,7 +5,7 @@ import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
-import CabalDepGraph.Graph (buildGraph, outgoingDeps, unDepGraph)
+import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -871,64 +871,64 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- ----------------------------------------------------------------
 
         -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
-        -- RED: buildGraph stub returns empty map → outgoingDeps returns Nothing
+        -- STRENGTHENED: exact adjacency-set assertion — chain-a must have
+        -- EXACTLY {chain-b} (SC-012: base excluded; no extra edges).
+        -- RED: stub returns empty map → outgoingDeps returns Nothing → fails.
         it "GRAPH_CONSTRUCTION-FR-005/SC-011: chain-a node present in graph" $
             case buildGraph chainPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g -> outgoingDeps g (mkPackageName "chain-a") `shouldSatisfy` (Nothing /=)
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
-        -- RED: stub returns empty map → chain-b not in outgoing set
-        it "GRAPH_CONSTRUCTION-FR-005/SC-011: chain-a outgoing includes chain-b (internal dep)" $
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- STRENGTHENED: exact adjacency-set equality for chain-a.
+        -- chain-a depends on base (external) and chain-b (internal).
+        -- Expected adjacency: exactly {chain-b} — base excluded, no extras.
+        -- RED: stub returns empty map → Nothing → fails.
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011/SC-012: chain-a outgoing is exactly {chain-b} (no extras, base excluded)" $
             case buildGraph chainPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
-                    case outgoingDeps g (mkPackageName "chain-a") of
-                        Nothing -> expectationFailure "chain-a not found in graph"
-                        Just deps ->
-                            Set.member (mkPackageName "chain-b") deps `shouldBe` True
+                    outgoingDeps g (mkPackageName "chain-a")
+                        `shouldBe` Just (Set.fromList [mkPackageName "chain-b"])
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
-        -- RED: stub returns empty map → chain-c not in outgoing set for chain-b
-        it "GRAPH_CONSTRUCTION-FR-005/SC-011: chain-b outgoing includes chain-c (transitive edge)" $
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- STRENGTHENED: exact adjacency-set equality for chain-b.
+        -- chain-b depends on base (external) and chain-c (internal).
+        -- Expected adjacency: exactly {chain-c} — base excluded, no extras.
+        -- RED: stub returns empty map → Nothing → fails.
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011/SC-012: chain-b outgoing is exactly {chain-c} (no extras, base excluded)" $
             case buildGraph chainPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
-                    case outgoingDeps g (mkPackageName "chain-b") of
-                        Nothing -> expectationFailure "chain-b not found in graph"
-                        Just deps ->
-                            Set.member (mkPackageName "chain-c") deps `shouldBe` True
+                    outgoingDeps g (mkPackageName "chain-b")
+                        `shouldBe` Just (Set.fromList [mkPackageName "chain-c"])
+
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- STRENGTHENED: exact adjacency-set equality for chain-c.
+        -- chain-c depends on base (external) and chain-d (internal).
+        -- Expected adjacency: exactly {chain-d} — base excluded, no extras.
+        -- RED: stub returns empty map → Nothing → fails.
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011/SC-012: chain-c outgoing is exactly {chain-d} (no extras, base excluded)" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    outgoingDeps g (mkPackageName "chain-c")
+                        `shouldBe` Just (Set.fromList [mkPackageName "chain-d"])
 
         -- ----------------------------------------------------------------
         -- GRAPH_CONSTRUCTION-SC-012: external deps excluded from edges
         -- ----------------------------------------------------------------
 
         -- | GRAPH_CONSTRUCTION-SC-012
-        -- RED: stub returns empty map → Nothing returned (test would need
-        -- the node present first; exclusion test is meaningful once node exists)
-        it "GRAPH_CONSTRUCTION-SC-012: chain-a outgoing does NOT include external dep base" $
+        -- STRENGTHENED: exact empty adjacency assertion for chain-d.
+        -- chain-d has only external dep (base) — adjacency must be exactly {}.
+        -- RED: stub returns empty map → node absent → fails.
+        it "GRAPH_CONSTRUCTION-SC-012: chain-d (leaf) outgoing is exactly {} (no internal deps, base excluded)" $
             case buildGraph chainPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
-                    case outgoingDeps g (mkPackageName "chain-a") of
-                        Nothing ->
-                            -- In RED the node is absent — treat as failing inclusion test
-                            expectationFailure "chain-a not found in graph (stub returns empty map)"
-                        Just deps ->
-                            Set.member (mkPackageName "base") deps `shouldBe` False
-
-        -- | GRAPH_CONSTRUCTION-SC-012
-        -- Chain-d has only external dep (base) — its adjacency set must be empty.
-        -- RED: stub returns empty map → node absent → test fails
-        it "GRAPH_CONSTRUCTION-SC-012: chain-d (leaf) outgoing is empty (no internal deps)" $
-            case buildGraph chainPackages of
-                Left err -> expectationFailure $ "buildGraph failed: " <> show err
-                Right g ->
-                    case outgoingDeps g (mkPackageName "chain-d") of
-                        Nothing ->
-                            expectationFailure "chain-d not found in graph (stub returns empty map)"
-                        Just deps ->
-                            deps `shouldBe` Set.empty
+                    outgoingDeps g (mkPackageName "chain-d")
+                        `shouldBe` Just Set.empty
 
         -- ----------------------------------------------------------------
         -- Isolated nodes: packages with no internal deps appear as nodes
@@ -956,28 +956,50 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- Star topology correctness
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011: star leaf → center edge
-        -- RED: stub returns empty map → leaf absent
-        it "GRAPH_CONSTRUCTION-FR-005/SC-011: star-leaf1 outgoing includes star-center" $
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- STRENGTHENED: exact adjacency-set equality for star-leaf1.
+        -- star-leaf1 depends on base (external) and star-center (internal).
+        -- Expected adjacency: exactly {star-center} — no extras.
+        -- RED: stub returns empty map → Nothing → fails.
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011/SC-012: star-leaf1 outgoing is exactly {star-center} (no extras)" $
             case buildGraph starPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
-                    case outgoingDeps g (mkPackageName "star-leaf1") of
-                        Nothing -> expectationFailure "star-leaf1 not found in graph (stub returns empty map)"
-                        Just deps ->
-                            Set.member (mkPackageName "star-center") deps `shouldBe` True
+                    outgoingDeps g (mkPackageName "star-leaf1")
+                        `shouldBe` Just (Set.fromList [mkPackageName "star-center"])
 
-        -- | GRAPH_CONSTRUCTION-SC-012: star-center has no outgoing internal edges
-        -- RED: stub returns empty map → node absent
-        it "GRAPH_CONSTRUCTION-SC-012: star-center outgoing is empty (no internal deps)" $
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- STRENGTHENED: exact adjacency-set equality for star-leaf2.
+        -- Expected adjacency: exactly {star-center} — no extras.
+        -- RED: stub returns empty map → Nothing → fails.
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011/SC-012: star-leaf2 outgoing is exactly {star-center} (no extras)" $
             case buildGraph starPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
-                    case outgoingDeps g (mkPackageName "star-center") of
-                        Nothing ->
-                            expectationFailure "star-center not found in graph (stub returns empty map)"
-                        Just deps ->
-                            deps `shouldBe` Set.empty
+                    outgoingDeps g (mkPackageName "star-leaf2")
+                        `shouldBe` Just (Set.fromList [mkPackageName "star-center"])
+
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- STRENGTHENED: exact adjacency-set equality for star-leaf3.
+        -- Expected adjacency: exactly {star-center} — no extras.
+        -- RED: stub returns empty map → Nothing → fails.
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011/SC-012: star-leaf3 outgoing is exactly {star-center} (no extras)" $
+            case buildGraph starPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    outgoingDeps g (mkPackageName "star-leaf3")
+                        `shouldBe` Just (Set.fromList [mkPackageName "star-center"])
+
+        -- | GRAPH_CONSTRUCTION-SC-012
+        -- STRENGTHENED: exact empty adjacency assertion for star-center.
+        -- star-center depends only on base (external) — adjacency must be exactly {}.
+        -- RED: stub returns empty map → node absent → fails.
+        it "GRAPH_CONSTRUCTION-SC-012: star-center outgoing is exactly {} (no internal deps)" $
+            case buildGraph starPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    outgoingDeps g (mkPackageName "star-center")
+                        `shouldBe` Just Set.empty
 
         -- ----------------------------------------------------------------
         -- Graph node count invariant
@@ -998,6 +1020,52 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
                     Map.size (unDepGraph g) `shouldBe` length isolatedPackages
+
+        -- | GRAPH_CONSTRUCTION-FR-005: graph node count for star topology
+        -- RED: stub returns empty map → size 0 /= 4
+        it "GRAPH_CONSTRUCTION-FR-005: graph node count equals input package count (star)" $
+            case buildGraph starPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    Map.size (unDepGraph g) `shouldBe` length starPackages
+
+        -- ----------------------------------------------------------------
+        -- Fixture-level acyclicity: non-vacuous DAG assertion tied to
+        -- node-count invariant (empty-map stub cannot satisfy this).
+        -- A graph is a DAG iff it has no cycles.  We detect cycles by
+        -- checking that a depth-first traversal visits each node at most
+        -- once (no back-edges).  When the stub returns an empty map, the
+        -- node-count pre-condition fires first and the acyclicity check
+        -- is never reached vacuously — the test fails on the size guard.
+        -- GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- ----------------------------------------------------------------
+
+        -- | Acyclicity for chain topology.
+        -- Pre-condition: graph must have exactly length chainPackages nodes.
+        -- If the stub returns empty map, size 0 /= 4 → fails before acyclicity.
+        -- RED: stub → node count wrong → explicit failure.
+        it "GRAPH_CONSTRUCTION-FR-005: chain graph is acyclic (DAG) and has correct node count" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    -- Node-count invariant: non-vacuous guard
+                    let nodeCount = Map.size (unDepGraph g)
+                    nodeCount `shouldBe` length chainPackages
+                    -- Acyclicity: DFS from every node must encounter no back-edge
+                    isAcyclic g `shouldBe` True
+
+        -- | Acyclicity for star topology.
+        -- Pre-condition: graph must have exactly length starPackages nodes.
+        -- RED: stub → node count 0 /= 4 → fails before acyclicity check.
+        it "GRAPH_CONSTRUCTION-FR-005: star graph is acyclic (DAG) and has correct node count" $
+            case buildGraph starPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    -- Node-count invariant: non-vacuous guard
+                    let nodeCount = Map.size (unDepGraph g)
+                    nodeCount `shouldBe` length starPackages
+                    -- Acyclicity: DFS from every node must encounter no back-edge
+                    isAcyclic g `shouldBe` True
 
         -- ----------------------------------------------------------------
         -- Empty input
@@ -1062,6 +1130,48 @@ sampleEP =
                 (mkCommitSHA "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")
         epoch = UTCTime (fromGregorian 2024 1 1) 0
      in EvolutionPoint sha epoch 42
+
+{- | Acyclicity check for a 'DepGraph' using iterative DFS.
+
+Returns 'True' iff the graph contains no directed cycle (i.e., it is a DAG).
+
+Algorithm: for each unvisited node, perform a DFS tracking the current
+recursion stack (grey set).  A back-edge (visiting a grey node) indicates
+a cycle.
+
+This helper is used by the fixture-level DAG assertions.  When the stub
+returns an empty map, the node-count pre-condition fires first and this
+function is never called vacuously.
+
+GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+-}
+isAcyclic :: DepGraph -> Bool
+isAcyclic g = go (Map.keys adj) Set.empty
+  where
+    adj = unDepGraph g
+
+    -- Outer loop: visit each unvisited root.
+    go [] _ = True
+    go (n : ns) visited
+        | Set.member n visited = go ns visited
+        | otherwise =
+            case dfs n Set.empty visited of
+                Nothing -> False
+                Just visited' -> go ns visited'
+
+    -- DFS from 'node' with 'grey' = current recursion stack, 'visited' = fully explored.
+    -- Returns Nothing on cycle, Just visited' on clean finish.
+    dfs node grey visited =
+        foldl (step grey') (Just (Set.insert node visited)) neighbours
+      where
+        grey' = Set.insert node grey
+        neighbours = maybe [] Set.toList (Map.lookup node adj)
+
+    step _ Nothing _ = Nothing
+    step grey' (Just vis) nb
+        | Set.member nb grey' = Nothing -- back-edge → cycle
+        | Set.member nb vis = Just vis -- already fully explored
+        | otherwise = dfs nb grey' vis
 
 -- | Helper for constructing a minimal RippleReportRow for sort tests.
 mkSampleRow :: String -> Int -> RippleReportRow
