@@ -31,12 +31,17 @@ import CabalDepGraph.Types (
     DeltaAnnotation (..),
     DeltaRange (..),
     EvolutionPoint (..),
+    PackageInfo (..),
+    ParseError (..),
     mkCommitSHA,
     mkModuleCount,
+    mkPackageInfo,
     mkPackageName,
+    mkParseError,
     mkRev,
     unModuleCount,
  )
+import Control.Exception (evaluate)
 import Control.Monad (forM_)
 import Data.Either (isLeft, isRight)
 import Data.Set qualified as Set
@@ -118,6 +123,67 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             it "preserves non-negative value unchanged" $
                 unModuleCount (mkModuleCount 42) `shouldBe` 42
+
+        -- \| cabal-graph-9mb.8.3: PackageInfo parse-boundary type
+        describe "mkPackageInfo" $ do
+            it "preserves piName" $
+                -- \| cabal-graph-9mb.8.3-FR-001: piName field carries the given PackageName
+                piName (mkPackageInfo (mkPackageName "foo") "foo.cabal" Set.empty (mkModuleCount 0))
+                    `shouldBe` mkPackageName "foo"
+
+            it "preserves piPath" $
+                -- \| cabal-graph-9mb.8.3-FR-002: piPath field carries the given FilePath
+                piPath (mkPackageInfo (mkPackageName "foo") "foo.cabal" Set.empty (mkModuleCount 0))
+                    `shouldBe` "foo.cabal"
+
+            it "preserves piDependencies" $
+                -- \| cabal-graph-9mb.8.3-FR-003: piDependencies field carries the given Set
+                let deps = Set.fromList [mkPackageName "bar", mkPackageName "baz"]
+                 in piDependencies (mkPackageInfo (mkPackageName "foo") "foo.cabal" deps (mkModuleCount 0))
+                        `shouldBe` deps
+
+            it "preserves piModuleCount" $
+                -- \| cabal-graph-9mb.8.3-FR-004: piModuleCount field carries the given ModuleCount
+                piModuleCount (mkPackageInfo (mkPackageName "foo") "foo.cabal" Set.empty (mkModuleCount 7))
+                    `shouldBe` mkModuleCount 7
+
+            -- \| cabal-graph-9mb.8.3-SC-001: strict fields force evaluation at construction
+            it "strictness: undefined piName throws" $
+                evaluate (mkPackageInfo undefined "x" Set.empty (mkModuleCount 1))
+                    `shouldThrow` anyException
+
+            it "strictness: undefined piPath throws" $
+                evaluate (mkPackageInfo (mkPackageName "x") undefined Set.empty (mkModuleCount 1))
+                    `shouldThrow` anyException
+
+            it "strictness: undefined piDependencies throws" $
+                evaluate (mkPackageInfo (mkPackageName "x") "x" undefined (mkModuleCount 1))
+                    `shouldThrow` anyException
+
+            it "strictness: undefined piModuleCount throws" $
+                evaluate (mkPackageInfo (mkPackageName "x") "x" Set.empty undefined)
+                    `shouldThrow` anyException
+
+        -- \| cabal-graph-9mb.8.3: ParseError parse-boundary type
+        describe "mkParseError" $ do
+            it "preserves pePath" $
+                -- \| cabal-graph-9mb.8.3-FR-005: pePath field carries the given FilePath
+                pePath (mkParseError "bad.cabal" "unexpected token")
+                    `shouldBe` "bad.cabal"
+
+            it "preserves peMessage" $
+                -- \| cabal-graph-9mb.8.3-FR-006: peMessage field carries the given Text
+                peMessage (mkParseError "bad.cabal" "unexpected token")
+                    `shouldBe` "unexpected token"
+
+            -- \| cabal-graph-9mb.8.3-SC-002: strict fields force evaluation at construction
+            it "strictness: undefined pePath throws" $
+                evaluate (mkParseError undefined "msg")
+                    `shouldThrow` anyException
+
+            it "strictness: undefined peMessage throws" $
+                evaluate (mkParseError "path" undefined)
+                    `shouldThrow` anyException
 
     -- cabal-graph-9mb.8.2: exhaustive constructor checks for sum types
     describe "Sum type exhaustiveness" $ do

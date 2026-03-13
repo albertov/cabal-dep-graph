@@ -19,6 +19,20 @@ module CabalDepGraph.Types (
     mkModuleCount,
     unModuleCount,
 
+    -- * PackageInfo
+    PackageInfo,
+    mkPackageInfo,
+    piName,
+    piPath,
+    piDependencies,
+    piModuleCount,
+
+    -- * ParseError
+    ParseError,
+    mkParseError,
+    pePath,
+    peMessage,
+
     -- * DeltaRange
     DeltaRange (..),
 
@@ -45,6 +59,7 @@ module CabalDepGraph.Types (
 ) where
 
 import Data.Char (isDigit)
+import Data.Set (Set)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time.Clock (UTCTime)
@@ -96,6 +111,51 @@ mkModuleCount n = ModuleCount (max 0 n)
 
 unModuleCount :: ModuleCount -> Int
 unModuleCount (ModuleCount n) = n
+
+------------------------------------------------------------------------
+-- Parse-boundary types
+------------------------------------------------------------------------
+
+-- | Information about a discovered package at the parse boundary.
+data PackageInfo = PackageInfo
+    { piName :: !PackageName
+    , piPath :: !FilePath
+    , piDependencies :: !(Set PackageName)
+    , piModuleCount :: !ModuleCount
+    }
+    deriving (Show, Eq)
+
+{- | RED stub: intentionally ignores piPath and piDependencies so
+preservation tests fail at runtime.
+-}
+mkPackageInfo ::
+    PackageName ->
+    FilePath ->
+    Set PackageName ->
+    ModuleCount ->
+    PackageInfo
+mkPackageInfo name _path _deps mc =
+    PackageInfo
+        { piName = name
+        , piPath = ""
+        , piDependencies = mempty
+        , piModuleCount = mc
+        }
+
+-- | A structured parse error carrying the offending file path and message.
+data ParseError = ParseError
+    { pePath :: !FilePath
+    , peMessage :: !Text
+    }
+    deriving (Show, Eq)
+
+-- | RED stub: intentionally ignores path so path-preservation test fails.
+mkParseError :: FilePath -> Text -> ParseError
+mkParseError _path msg =
+    ParseError
+        { pePath = ""
+        , peMessage = msg
+        }
 
 ------------------------------------------------------------------------
 -- Delta types
