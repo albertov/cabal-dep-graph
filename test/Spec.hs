@@ -12,6 +12,7 @@ import CabalDepGraph.Output.Json (
     renderDepthResult,
     renderGraphBuildResult,
     renderHubScoreResult,
+    renderRippleReportResult,
     renderWhyDependsResult,
  )
 import CabalDepGraph.Output.Types (
@@ -2248,10 +2249,201 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 KeyMap.lookup "beta" g
                                     `shouldBe` Just (Aeson.Array mempty)
                             Just other ->
-                                expectationFailure $
+                                 expectationFailure $
                                     "expected graph Object but got: " <> show other
                             Nothing ->
                                 expectationFailure "missing 'graph' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+        -- -----------------------------------------------------------------------
+        -- renderRippleReportResult
+        -- -----------------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006: "Given --json for
+        -- ripple-report, Then output is valid JSON containing all report data."
+        -- Schema: { "summary": { "totalPackages", "totalEdges", "graphDepth",
+        --           "totalRipple" }, "rows": [ { "name", "rippleScore",
+        --           "blastRadius", "modules", "fanIn", "fanOut" } ] }
+        -- STUB: returns Null → all key lookups and shape checks fail.
+        describe "renderRippleReportResult" $ do
+            let row1 =
+                    RippleReportRow
+                        { rrName = mkPackageName "alpha"
+                        , rrRippleScore = mkRippleScore 9
+                        , rrBlastRadius = 3
+                        , rrModules = mkModuleCount 12
+                        , rrFanIn = 2
+                        , rrFanOut = 4
+                        }
+                row2 =
+                    RippleReportRow
+                        { rrName = mkPackageName "beta"
+                        , rrRippleScore = mkRippleScore 4
+                        , rrBlastRadius = 2
+                        , rrModules = mkModuleCount 8
+                        , rrFanIn = 1
+                        , rrFanOut = 3
+                        }
+                summary =
+                    ReportSummary
+                        { rsTotalPackages = 2
+                        , rsTotalEdges = 1
+                        , rsGraphDepth = 3
+                        , rsTotalRipple = mkRippleScore 13
+                        }
+                fixture = mkRippleReportResult summary [row1, row2]
+                result = renderRippleReportResult fixture
+
+            -- | OUTPUT_MODES-SC-006: top-level result is an object, not Null
+            it "OUTPUT_MODES-SC-006: result is a JSON object (not Null)" $
+                result `shouldNotBe` Null
+
+            -- | OUTPUT_MODES-SC-006: top-level keys present
+            it "OUTPUT_MODES-SC-006: result has top-level key 'summary'" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.member "summary" obj `shouldBe` True
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-SC-006: result has top-level key 'rows'" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.member "rows" obj `shouldBe` True
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: summary sub-object keys
+            it "OUTPUT_MODES-SC-006: 'summary' has key 'totalPackages' = 2" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "summary" obj of
+                            Just (Aeson.Object s) ->
+                                KeyMap.lookup "totalPackages" s `shouldBe` Just (Aeson.Number 2)
+                            Just other ->
+                                expectationFailure $
+                                    "expected summary Object but got: " <> show other
+                            Nothing -> expectationFailure "missing 'summary' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-SC-006: 'summary' has key 'totalEdges' = 1" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "summary" obj of
+                            Just (Aeson.Object s) ->
+                                KeyMap.lookup "totalEdges" s `shouldBe` Just (Aeson.Number 1)
+                            Just other ->
+                                expectationFailure $
+                                    "expected summary Object but got: " <> show other
+                            Nothing -> expectationFailure "missing 'summary' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-SC-006: 'summary' has key 'graphDepth' = 3" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "summary" obj of
+                            Just (Aeson.Object s) ->
+                                KeyMap.lookup "graphDepth" s `shouldBe` Just (Aeson.Number 3)
+                            Just other ->
+                                expectationFailure $
+                                    "expected summary Object but got: " <> show other
+                            Nothing -> expectationFailure "missing 'summary' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-SC-006: 'summary' has key 'totalRipple' = 13" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "summary" obj of
+                            Just (Aeson.Object s) ->
+                                KeyMap.lookup "totalRipple" s `shouldBe` Just (Aeson.Number 13)
+                            Just other ->
+                                expectationFailure $
+                                    "expected summary Object but got: " <> show other
+                            Nothing -> expectationFailure "missing 'summary' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: rows array length
+            it "OUTPUT_MODES-SC-006: 'rows' array has exactly 2 entries" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                length arr `shouldBe` 2
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: first row is alpha (score 9 > beta score 4)
+            it "OUTPUT_MODES-SC-006: first row 'name' is 'alpha' (highest ripple score)" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (Aeson.Object r0 : _) ->
+                                        KeyMap.lookup "name" r0 `shouldBe` Just (Aeson.String "alpha")
+                                    _ -> expectationFailure "rows array is empty or first element is not Object"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: second row is beta
+            it "OUTPUT_MODES-SC-006: second row 'name' is 'beta'" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (_ : Aeson.Object r1 : _) ->
+                                        KeyMap.lookup "name" r1 `shouldBe` Just (Aeson.String "beta")
+                                    _ -> expectationFailure "rows array does not have two Object elements"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: each row object has all required keys
+            it "OUTPUT_MODES-SC-006: first row has all required keys (name,rippleScore,blastRadius,modules,fanIn,fanOut)" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (Aeson.Object r0 : _) -> do
+                                        KeyMap.member "name" r0 `shouldBe` True
+                                        KeyMap.member "rippleScore" r0 `shouldBe` True
+                                        KeyMap.member "blastRadius" r0 `shouldBe` True
+                                        KeyMap.member "modules" r0 `shouldBe` True
+                                        KeyMap.member "fanIn" r0 `shouldBe` True
+                                        KeyMap.member "fanOut" r0 `shouldBe` True
+                                    _ -> expectationFailure "rows array is empty or first element is not Object"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: alpha row field values
+            it "OUTPUT_MODES-SC-006: alpha row has rippleScore=9, blastRadius=3, modules=12, fanIn=2, fanOut=4" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (Aeson.Object r0 : _) -> do
+                                        KeyMap.lookup "rippleScore" r0 `shouldBe` Just (Aeson.Number 9)
+                                        KeyMap.lookup "blastRadius" r0 `shouldBe` Just (Aeson.Number 3)
+                                        KeyMap.lookup "modules" r0 `shouldBe` Just (Aeson.Number 12)
+                                        KeyMap.lookup "fanIn" r0 `shouldBe` Just (Aeson.Number 2)
+                                        KeyMap.lookup "fanOut" r0 `shouldBe` Just (Aeson.Number 4)
+                                    _ -> expectationFailure "rows array is empty or first element is not Object"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
 
     -- -----------------------------------------------------------------------

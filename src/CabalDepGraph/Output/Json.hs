@@ -11,6 +11,7 @@ module CabalDepGraph.Output.Json
     , renderDepthResult
     , renderHubScoreResult
     , renderGraphBuildResult
+    , renderRippleReportResult
     ) where
 
 import CabalDepGraph.Build (GraphBuildResult)
@@ -18,6 +19,7 @@ import CabalDepGraph.Score.Types
     ( BlastRadiusResult
     , DepthResult
     , HubScoreResult
+    , RippleReportResult
     , WhyDependsResult
     )
 import Data.Aeson (Value (..))
@@ -66,3 +68,13 @@ renderHubScoreResult _ = Null
 -- OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
 renderGraphBuildResult :: GraphBuildResult -> Value
 renderGraphBuildResult _ = Null
+
+-- | Render a 'RippleReportResult' as a JSON object.
+--
+-- Schema:
+-- @{ "summary": { "totalPackages": Int, "totalEdges": Int, "graphDepth": Int, "totalRipple": Int },@
+-- @  "rows": [{ "name": String, "rippleScore": Int, "blastRadius": Int, "modules": Int, "fanIn": Int, "fanOut": Int }] }@
+--
+-- OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+renderRippleReportResult :: RippleReportResult -> Value
+renderRippleReportResult _ = Null
