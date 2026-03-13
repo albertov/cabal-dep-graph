@@ -7,6 +7,7 @@ import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
 import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
+import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -1267,6 +1268,150 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right result2 ->
                     outgoingDeps (gbrGraph result2) chainA
                         `shouldBe` Just Set.empty
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.BlastRadius RED tests
+    -- -----------------------------------------------------------------------
+    -- | BLAST_RADIUS-FR-001 / BLAST_RADIUS-FR-002
+    -- Topology: chain-a → chain-b → chain-c → chain-d
+    -- Blast radius of X = set of packages that (directly or transitively)
+    -- depend ON X (reverse reachability), excluding X itself.
+    describe "CabalDepGraph.Query.BlastRadius" $ do
+        -- Shared in-memory PackageInfo helpers (no file I/O required).
+        -- Chain topology: chain-a → chain-b → chain-c → chain-d
+        let mkPI name deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount 0)
+
+            -- Chain topology (all four are mono-repo packages)
+            piChainA = mkPI "chain-a" ["base", "chain-b"]
+            piChainB = mkPI "chain-b" ["base", "chain-c"]
+            piChainC = mkPI "chain-c" ["base", "chain-d"]
+            piChainD = mkPI "chain-d" ["base"]
+
+            chainPackages = [piChainA, piChainB, piChainC, piChainD]
+
+        -- | BLAST_RADIUS-SC-001: direct dependents of chain-b on chain fixture.
+        -- chain-a directly depends on chain-b, so chain-a must be in the result.
+        -- Stub returns empty set → chain-a absent → fails.
+        it "BLAST_RADIUS-SC-001: direct dependents of chain-b include chain-a" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-b") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            Set.member (mkPackageName "chain-a") (brPackages result)
+                                `shouldBe` True
+
+        -- | BLAST_RADIUS-SC-002: transitive closure on chain fixture.
+        -- chain-b has chain-a (direct) AND chain-a is transitive if we consider
+        -- chain-c: blast radius of chain-c = {chain-a, chain-b} (chain-a transitively).
+        -- Stub returns empty set → fails.
+        it "BLAST_RADIUS-SC-002: transitive closure — blast radius of chain-c includes chain-a and chain-b" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-c") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            brPackages result
+                                `shouldBe` Set.fromList
+                                    [ mkPackageName "chain-a"
+                                    , mkPackageName "chain-b"
+                                    ]
+
+        -- | BLAST_RADIUS-SC-003: queried package excluded from its own result.
+        -- blastRadius g "chain-b" must NOT include "chain-b" in brPackages.
+        -- Stub returns empty set (no self-inclusion) — but paired with SC-001/SC-002
+        -- it cannot satisfy all three simultaneously → fails overall.
+        it "BLAST_RADIUS-SC-003: queried package chain-b excluded from its own blast-radius result" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-b") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            Set.member (mkPackageName "chain-b") (brPackages result)
+                                `shouldBe` False
+
+        -- | BLAST_RADIUS-SC-004: count matches set size.
+        -- brCount must equal Set.size brPackages for chain-c (expected: 2).
+        -- Stub returns count 0 and empty set; both would match each other
+        -- but fail the SC-002 set-equality test that runs alongside.
+        -- This test specifically catches a count/set mismatch in the real impl.
+        it "BLAST_RADIUS-SC-004: brCount equals Set.size brPackages for chain-c" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-c") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            brCount result `shouldBe` Set.size (brPackages result)
+
+        -- | BLAST_RADIUS-EDGE-001: leaf package returns empty set and count 0.
+        -- chain-a has no dependents (nothing depends on it) → brPackages = {}, brCount = 0.
+        -- Stub returns empty set; but this must hold simultaneously with SC-001 asserting
+        -- chain-a IS in chain-b's result → together they constrain the implementation.
+        it "BLAST_RADIUS-EDGE-001: leaf chain-a returns empty set and count 0" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-a") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            brPackages result `shouldBe` Set.empty
+                            brCount result `shouldBe` 0
+
+        -- | BLAST_RADIUS-EDGE-002: root package returns all others.
+        -- chain-d is depended on by chain-c, chain-b, chain-a (transitively).
+        -- Blast radius of chain-d = {chain-a, chain-b, chain-c}.
+        -- Stub returns empty set → fails.
+        it "BLAST_RADIUS-EDGE-002: root chain-d blast-radius is all other packages {chain-a, chain-b, chain-c}" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-d") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            brPackages result
+                                `shouldBe` Set.fromList
+                                    [ mkPackageName "chain-a"
+                                    , mkPackageName "chain-b"
+                                    , mkPackageName "chain-c"
+                                    ]
+
+        -- | BLAST_RADIUS-EDGE-003: unknown package returns Left UnknownPackage.
+        -- Querying a package not in the graph must return Left (UnknownPackage …).
+        -- Stub returns Right (wrong constructor) → fails.
+        it "BLAST_RADIUS-EDGE-003: unknown package returns Left UnknownPackage" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "no-such-package") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg _) ->
+                            pkg `shouldBe` mkPackageName "no-such-package"
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
 
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via

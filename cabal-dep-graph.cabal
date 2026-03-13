@@ -26,6 +26,7 @@ library
     CabalDepGraph.Git
     CabalDepGraph.Graph
     CabalDepGraph.Output.Types
+    CabalDepGraph.Query.BlastRadius
     CabalDepGraph.Score.Types
     CabalDepGraph.Types
   build-depends:
