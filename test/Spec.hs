@@ -207,7 +207,8 @@ spec = describe "CabalDepGraph scaffold" $ do
         --   executable myexe → base, multi-comp, optparse-applicative
         --   test-suite mytest→ base, multi-comp, hspec
         --   benchmark mybench→ base, multi-comp, criterion
-        --   conditional (flag profiling): deepseq         (SC-009 style)
+        --   conditional (flag profiling) in library:     deepseq   (SC-009 style)
+        --   conditional (flag profiling) in benchmark:   statistics (non-library conditional — adversarial)
         --
         -- RED: stub returns Set.empty → all dep assertions fail.
         it "GRAPH_CONSTRUCTION-FR-004: multi-component synthetic cabal collects lib+exe+sublib+bench deps" $ do
@@ -229,8 +230,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                     Set.member (mkPackageName "hspec") deps `shouldBe` True
                     -- benchmark deps
                     Set.member (mkPackageName "criterion") deps `shouldBe` True
-                    -- conditional dep (flag-gated, SC-009 style)
+                    -- conditional dep in library (flag-gated, SC-009 style)
                     Set.member (mkPackageName "deepseq") deps `shouldBe` True
+                    -- FR-004 adversarial: conditional dep in non-library component (benchmark)
+                    Set.member (mkPackageName "statistics") deps `shouldBe` True
 
         -- | GRAPH_CONSTRUCTION-FR-006: module count = sum of exposed-modules +
         -- other-modules across ALL components (library, sublibrary, executable,
@@ -240,20 +243,20 @@ spec = describe "CabalDepGraph scaffold" $ do
         --   library          exposed-modules: MultiComp.A, MultiComp.B         → 2
         --                    other-modules:   MultiComp.Internal                → 1
         --   library internal exposed-modules: MultiComp.Sub                     → 1
-        --   executable myexe main-is counts as 0 (not in exposed/other-modules)
+        --   executable myexe other-modules:  MultiComp.ExeHelper                → 1  ← adversarial
         --   test-suite mytest other-modules: MultiComp.TestHelper               → 1
-        --   benchmark mybench (no exposed/other-modules)                        → 0
-        --   Total: 2 + 1 + 1 + 1 = 5
+        --   benchmark mybench other-modules: MultiComp.BenchHelper              → 1  ← adversarial
+        --   Total: 2 + 1 + 1 + 1 + 1 + 1 = 7
         --
         -- RED: stub returns mkModuleCount 0 → assertion fails.
-        it "GRAPH_CONSTRUCTION-FR-006: multi-component module count sums all components (expected 5)" $ do
+        it "GRAPH_CONSTRUCTION-FR-006: multi-component module count sums all components (expected 7)" $ do
             let cabalBytes = multiComponentCabalBytes
             case parseCabalFile "synthetic/multi-comp.cabal" cabalBytes of
                 Left err ->
                     expectationFailure $
                         "expected Right but got Left: " <> show (peMessage err)
                 Right info ->
-                    unModuleCount (piModuleCount info) `shouldBe` 5
+                    unModuleCount (piModuleCount info) `shouldBe` 7
 
     describe "CabalDepGraph.Types" $ do
         describe "mkCommitSHA" $ do
@@ -881,17 +884,19 @@ mkSampleRow name score =
 
 -- | Synthetic multi-component cabal bytestring used by FR-004 and FR-006 tests.
 --
--- Components and their declared modules (for FR-006 total = 5):
+-- Components and their declared modules (for FR-006 total = 7):
 --   library          exposed: MultiComp.A, MultiComp.B  other: MultiComp.Internal  → 3
 --   library internal exposed: MultiComp.Sub                                         → 1
---   executable myexe (no exposed/other-modules — main-is only)                      → 0
+--   executable myexe other-modules: MultiComp.ExeHelper                             → 1  ← adversarial
 --   test-suite mytest other: MultiComp.TestHelper                                   → 1
---   benchmark mybench (no exposed/other-modules)                                    → 0
---   Total: 3 + 1 + 0 + 1 + 0 = 5
+--   benchmark mybench other-modules: MultiComp.BenchHelper                          → 1  ← adversarial
+--   Total: 3 + 1 + 1 + 1 + 1 = 7
 --
 -- Dependencies across all components (for FR-004):
 --   base, text (library); bytestring (sublibrary); optparse-applicative (exe);
---   hspec (test-suite); criterion (benchmark); deepseq (conditional flag-gated).
+--   hspec (test-suite); criterion (benchmark);
+--   deepseq   (conditional in library, flag-gated);
+--   statistics (conditional in benchmark, flag-gated — non-library adversarial).
 multiComponentCabalBytes :: BS.ByteString
 multiComponentCabalBytes =
     BC8.pack $
@@ -933,6 +938,7 @@ multiComponentCabalBytes =
             , "executable myexe"
             , "  main-is:          Main.hs"
             , "  hs-source-dirs:   app"
+            , "  other-modules:    MultiComp.ExeHelper"
             , "  build-depends:"
             , "      base                  >=4.17 && <5"
             , "    , multi-comp"
@@ -956,9 +962,12 @@ multiComponentCabalBytes =
             , "  type:             exitcode-stdio-1.0"
             , "  main-is:          Bench.hs"
             , "  hs-source-dirs:   bench"
+            , "  other-modules:    MultiComp.BenchHelper"
             , "  build-depends:"
             , "      base       >=4.17 && <5"
             , "    , multi-comp"
             , "    , criterion  >=1.6  && <2"
+            , "  if flag(profiling)"
+            , "    build-depends: statistics >=0.15 && <1"
             , "  default-language: GHC2021"
             ]
