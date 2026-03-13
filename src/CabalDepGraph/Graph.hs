@@ -10,10 +10,11 @@ module CabalDepGraph.Graph
     , outgoingDeps
     ) where
 
-import CabalDepGraph.Types (AppError, PackageInfo, PackageName)
+import CabalDepGraph.Types (AppError (..), PackageInfo, PackageName, piDependencies, piName, piPath)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
+import Data.Set qualified as Set
 
 ------------------------------------------------------------------------
 -- Graph type
@@ -45,12 +46,39 @@ Rules:
     (GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012)
   * Packages with no internal deps appear as isolated nodes with empty
     adjacency sets.
-  * Returns @Left (UnknownPackage …)@ on duplicate package names.
+  * Returns @Left (DuplicatePackage …)@ on duplicate package names.
 
-RED stub: always returns an empty graph regardless of input.
+GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
 -}
 buildGraph :: [PackageInfo] -> Either AppError DepGraph
-buildGraph _pkgs = Right (DepGraph Map.empty)
+buildGraph pkgs = do
+    -- Detect duplicates while building a name → path index
+    nameIndex <- foldl checkDup (Right Map.empty) pkgs
+    let internalNames = Map.keysSet nameIndex
+    -- Build adjacency map: for each package, filter deps to internal names only
+    let adj =
+            foldl
+                ( \m pkg ->
+                    let internalDeps = Set.intersection (piDependencies pkg) internalNames
+                    in  Map.insert (piName pkg) internalDeps m
+                )
+                Map.empty
+                pkgs
+    Right (DepGraph adj)
+  where
+    checkDup
+        :: Either AppError (Map PackageName FilePath)
+        -> PackageInfo
+        -> Either AppError (Map PackageName FilePath)
+    checkDup (Left e) _ = Left e
+    checkDup (Right m) pkg =
+        let name = piName pkg
+            path = piPath pkg
+        in  case Map.lookup name m of
+                Just existingPath ->
+                    Left (DuplicatePackage name existingPath path)
+                Nothing ->
+                    Right (Map.insert name path m)
 
 ------------------------------------------------------------------------
 -- Query
