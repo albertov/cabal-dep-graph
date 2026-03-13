@@ -1,0 +1,13 @@
+cabal-version: 3.0
+name:          chain-b
+version:       0.1.0.0
+build-type:    Simple
+
+-- SC-011/012: internal dep chain-c; external dep base
+-- SC-013: non-zero exposed-modules
+library
+  exposed-modules: ChainB
+  build-depends:
+    , base    >=4.17 && <5
+    , chain-c >=0.1  && <0.2
+  default-language: GHC2021

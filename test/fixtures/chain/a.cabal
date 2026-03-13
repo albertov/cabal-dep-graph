@@ -1,0 +1,21 @@
+cabal-version: 3.0
+name:          chain-a
+version:       0.1.0.0
+build-type:    Simple
+
+-- SC-008: conditional dependency block (flag-gated dev dep)
+flag dev
+  description: Development mode
+  default:     False
+  manual:      True
+
+-- SC-011/012: internal dep chain-b; external dep base
+-- SC-013: non-zero exposed-modules
+library
+  exposed-modules: ChainA
+  build-depends:
+    , base    >=4.17 && <5
+    , chain-b >=0.1  && <0.2
+  if flag(dev)
+    build-depends: pretty-simple >=4.0 && <5
+  default-language: GHC2021

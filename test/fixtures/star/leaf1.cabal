@@ -1,0 +1,13 @@
+cabal-version: 3.0
+name:          star-leaf1
+version:       0.1.0.0
+build-type:    Simple
+
+-- SC-011/012: internal dep star-center; external dep base
+-- SC-013: non-zero exposed-modules
+library
+  exposed-modules: StarLeaf1
+  build-depends:
+    , base        >=4.17 && <5
+    , star-center >=0.1  && <0.2
+  default-language: GHC2021

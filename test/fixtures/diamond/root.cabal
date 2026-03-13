@@ -1,0 +1,14 @@
+cabal-version: 3.0
+name:          diamond-root
+version:       0.1.0.0
+build-type:    Simple
+
+-- SC-011/012: internal deps diamond-left + diamond-right; external dep base
+-- SC-013: non-zero exposed-modules
+library
+  exposed-modules: DiamondRoot
+  build-depends:
+    , base          >=4.17 && <5
+    , diamond-left  >=0.1  && <0.2
+    , diamond-right >=0.1  && <0.2
+  default-language: GHC2021

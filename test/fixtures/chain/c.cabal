@@ -1,0 +1,24 @@
+cabal-version: 3.0
+name:          chain-c
+version:       0.1.0.0
+build-type:    Simple
+
+-- SC-011/012: internal dep chain-d; external dep base
+-- SC-013: non-zero exposed-modules + other-modules
+library
+  exposed-modules: ChainC
+  other-modules:   ChainC.Internal
+  build-depends:
+    , base    >=4.17 && <5
+    , chain-d >=0.1  && <0.2
+  default-language: GHC2021
+
+-- SC-010: test-suite build-depends
+test-suite chain-c-test
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Main.hs
+  build-depends:
+    , base    >=4.17 && <5
+    , chain-c
+  default-language: GHC2021

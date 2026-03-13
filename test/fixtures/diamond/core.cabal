@@ -1,0 +1,12 @@
+cabal-version: 3.0
+name:          diamond-core
+version:       0.1.0.0
+build-type:    Simple
+
+-- SC-011/012: external dep base only (bottom of diamond)
+-- SC-013: non-zero exposed-modules
+library
+  exposed-modules: DiamondCore
+  build-depends:
+    , base >=4.17 && <5
+  default-language: GHC2021
