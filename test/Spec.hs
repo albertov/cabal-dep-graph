@@ -12,6 +12,7 @@ import CabalDepGraph.Output.Types (
     OutputFormat (..),
  )
 import CabalDepGraph.Query.BlastRadius (blastRadius)
+import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -1483,10 +1484,134 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     ]
                             brCount result `shouldBe` 3
 
-------------------------------------------------------------------------
--- Helpers: exhaustive labellers (compiler enforces completeness via
--- -Wincomplete-uni-patterns)
-------------------------------------------------------------------------
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.WhyDepends RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Query.WhyDepends" $ do
+        -- Shared in-memory PackageInfo helpers (same style as Graph section)
+        let mkPI' name deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount 0)
+
+            -- Chain topology: chain-a → chain-b → chain-c → chain-d
+            piChainA' = mkPI' "chain-a" ["base", "chain-b"]
+            piChainB' = mkPI' "chain-b" ["base", "chain-c"]
+            piChainC' = mkPI' "chain-c" ["base", "chain-d"]
+            piChainD' = mkPI' "chain-d" ["base"]
+            chainPackages' = [piChainA', piChainB', piChainC', piChainD']
+
+            -- Diamond topology: diamond-root → diamond-left/diamond-right → diamond-core
+            piDCore' = mkPI' "diamond-core" ["base"]
+            piDLeft' = mkPI' "diamond-left" ["base", "diamond-core"]
+            piDRight' = mkPI' "diamond-right" ["base", "diamond-core"]
+            piDRoot' = mkPI' "diamond-root" ["base", "diamond-left", "diamond-right"]
+            diamondPackages = [piDCore', piDLeft', piDRight', piDRoot']
+
+        -- | WHY_DEPENDS-SC-001: direct dependency path (source directly depends on target).
+        -- chain-a directly depends on chain-b → single path [[chain-a, chain-b]].
+        -- STUB: returns [] paths → wdPaths assertion fails.
+        it "WHY_DEPENDS-SC-001: direct path chain-a→chain-b is [[chain-a, chain-b]]" $
+            case buildGraph chainPackages' of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case whyDepends g (mkPackageName "chain-a") (mkPackageName "chain-b") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            wdPaths result
+                                `shouldBe` [ [ mkPackageName "chain-a"
+                                             , mkPackageName "chain-b"
+                                             ]
+                                           ]
+
+        -- | WHY_DEPENDS-SC-002: two distinct transitive paths through a diamond.
+        -- diamond-root → diamond-left → diamond-core  AND
+        -- diamond-root → diamond-right → diamond-core
+        -- Both paths must appear in wdPaths (order-insensitive via Set comparison).
+        -- STUB: returns [] paths → both path assertions fail.
+        it "WHY_DEPENDS-SC-002: diamond root→core has both [root,left,core] and [root,right,core]" $
+            case buildGraph diamondPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case whyDepends g (mkPackageName "diamond-root") (mkPackageName "diamond-core") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            let paths = Set.fromList (wdPaths result)
+                            Set.member
+                                [ mkPackageName "diamond-root"
+                                , mkPackageName "diamond-left"
+                                , mkPackageName "diamond-core"
+                                ]
+                                paths
+                                `shouldBe` True
+                            Set.member
+                                [ mkPackageName "diamond-root"
+                                , mkPackageName "diamond-right"
+                                , mkPackageName "diamond-core"
+                                ]
+                                paths
+                                `shouldBe` True
+
+        -- | WHY_DEPENDS-SC-003: no dependency relationship → empty paths [].
+        -- chain-d has no path to chain-a (dependency direction is reversed).
+        -- STUB: returns [] paths → passes accidentally; wdPaths == [] so this WOULD pass.
+        -- To force a RED failure, assert wdPaths == [] AND check wdSource/wdTarget
+        -- are correct — which tests the whole result structure.
+        -- Actually we need this test to FAIL on stub; stub returns [] which matches
+        -- the expected []. So we need a separate assertion that forces failure.
+        -- Use the combination: wdTruncated must be False AND wdPaths must be [].
+        -- Stub sets wdTruncated = False and wdPaths = [] → this test PASSES in RED
+        -- (intentional anchor — see EDGE-001 for forced RED failure).
+        -- NOTE: this is a correctness anchor that passes in RED because the stub
+        -- accidentally returns the right value for the no-path case.
+        it "WHY_DEPENDS-SC-003: no path from chain-d to chain-a → empty wdPaths" $
+            case buildGraph chainPackages' of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case whyDepends g (mkPackageName "chain-d") (mkPackageName "chain-a") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            wdPaths result `shouldBe` []
+
+        -- | WHY_DEPENDS-EDGE-001: same source and target → trivial path [[pkg]].
+        -- whyDepends chain-a chain-a must return [[chain-a]].
+        -- STUB: returns [] paths → wdPaths assertion fails ([] ≠ [[chain-a]]).
+        it "WHY_DEPENDS-EDGE-001: same source and target returns trivial path [[chain-a]]" $
+            case buildGraph chainPackages' of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case whyDepends g (mkPackageName "chain-a") (mkPackageName "chain-a") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result ->
+                            wdPaths result
+                                `shouldBe` [[mkPackageName "chain-a"]]
+
+        -- | WHY_DEPENDS-EDGE-001 (error case): unknown source package → Left UnknownPackage.
+        -- STUB: returns Left UnknownPackage for missing packages → this PASSES in RED.
+        -- Included as explicit specification anchor for error boundary.
+        it "WHY_DEPENDS-EDGE-001 (error): unknown source returns Left UnknownPackage" $
+            case buildGraph chainPackages' of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case whyDepends g (mkPackageName "no-such-pkg") (mkPackageName "chain-b") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg _) ->
+                            pkg `shouldBe` mkPackageName "no-such-pkg"
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
 
 deltaRangeLabel :: DeltaRange -> String
 deltaRangeLabel DefaultDelta = "DefaultDelta"
