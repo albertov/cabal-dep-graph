@@ -17,18 +17,111 @@ module CabalDepGraph.Output.Html (
     renderRippleReportHtml,
 ) where
 
-import CabalDepGraph.Build (GraphBuildResult)
+import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
+import CabalDepGraph.Graph (unDepGraph)
 import CabalDepGraph.Score.Types (
-    BlastRadiusResult,
-    DepthResult,
-    HubScoreResult,
-    RippleReportResult,
-    WhyDependsResult,
+    BlastRadiusResult (..),
+    DepthResult (..),
+    HubScoreResult (..),
+    ReportSummary (..),
+    RippleReportResult (..),
+    RippleReportRow (..),
+    WhyDependsResult (..),
+    unRippleScore,
  )
+import CabalDepGraph.Types (
+    unModuleCount,
+    unPackageName,
+ )
+import Data.List (sort)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
+import qualified Data.Set as Set
 import Data.Text (Text)
+import qualified Data.Text as T
 
 ------------------------------------------------------------------------
--- Stubs
+-- HTML helpers
+------------------------------------------------------------------------
+
+{- | Escape HTML special characters to prevent XSS.
+Escapes: & < > " '
+-}
+escapeHtml :: Text -> Text
+escapeHtml =
+    T.replace "'" "&#39;"
+        . T.replace "\"" "&quot;"
+        . T.replace ">" "&gt;"
+        . T.replace "<" "&lt;"
+        . T.replace "&" "&amp;"
+
+{- | Wrap content in a full self-contained HTML document.
+Uses inline CSS only — no external links or scripts.
+-}
+doc :: Text -> Text -> Text
+doc title body =
+    "<!DOCTYPE html>\n\
+    \<html lang=\"en\">\n\
+    \<head>\n\
+    \<meta charset=\"UTF-8\">\n\
+    \<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+    \<title>"
+        <> escapeHtml title
+        <> "</title>\n\
+           \<style>\n\
+           \body { font-family: monospace; margin: 2em; background: #fff; color: #222; }\n\
+           \h1 { color: #333; }\n\
+           \h2 { color: #555; }\n\
+           \table { border-collapse: collapse; width: 100%; margin-top: 1em; }\n\
+           \th, td { border: 1px solid #ccc; padding: 0.4em 0.8em; text-align: left; }\n\
+           \th { background: #f0f0f0; }\n\
+           \tr:nth-child(even) { background: #fafafa; }\n\
+           \ul { margin: 0.5em 0; padding-left: 1.5em; }\n\
+           \dl { margin: 0.5em 0; }\n\
+           \dt { font-weight: bold; margin-top: 0.5em; }\n\
+           \dd { margin-left: 1.5em; }\n\
+           \</style>\n\
+           \</head>\n\
+           \<body>\n"
+        <> body
+        <> "\n</body>\n</html>"
+
+-- | Render a definition list entry.
+dl :: Text -> Text -> Text
+dl term value =
+    "<dt>"
+        <> escapeHtml term
+        <> "</dt><dd>"
+        <> value
+        <> "</dd>\n"
+
+{- | Build a table with accessible semantics.
+@accessibleTable label headers rows@
+-}
+accessibleTable :: Text -> [Text] -> [[Text]] -> Text
+accessibleTable label headers rows =
+    "<table aria-label=\""
+        <> escapeHtml label
+        <> "\">\n"
+        <> "<thead>\n<tr>\n"
+        <> T.concat (map (\h -> "<th scope=\"col\">" <> escapeHtml h <> "</th>") headers)
+        <> "\n</tr>\n</thead>\n"
+        <> "<tbody>\n"
+        <> T.concat (map renderRow rows)
+        <> "</tbody>\n"
+        <> "</table>\n"
+  where
+    renderRow cells =
+        "<tr>"
+            <> T.concat (map (\c -> "<td>" <> escapeHtml c <> "</td>") cells)
+            <> "</tr>\n"
+
+-- | Show an Int as Text.
+showT :: (Show a) => a -> Text
+showT = T.pack . show
+
+------------------------------------------------------------------------
+-- Renderers
 ------------------------------------------------------------------------
 
 {- | Render a 'BlastRadiusResult' as self-contained HTML markup.
@@ -36,35 +129,167 @@ import Data.Text (Text)
 OUTPUT_MODES-FR-004
 -}
 renderBlastRadiusHtml :: BlastRadiusResult -> Text
-renderBlastRadiusHtml _ = ""
+renderBlastRadiusHtml result =
+    doc title body
+  where
+    pkg = unPackageName (brPackage result)
+    title = "Blast Radius: " <> pkg
+    affected = sort $ map unPackageName $ Set.toList (brPackages result)
+    body =
+        "<h1>Blast Radius</h1>\n"
+            <> "<dl>\n"
+            <> dl "Package" (escapeHtml pkg)
+            <> dl "Affected Count" (showT (brCount result))
+            <> "</dl>\n"
+            <> "<h2>Affected Packages</h2>\n"
+            <> if null affected
+                then "<p>No packages affected.</p>\n"
+                else
+                    "<ul>\n"
+                        <> T.concat (map (\p -> "<li>" <> escapeHtml p <> "</li>\n") affected)
+                        <> "</ul>\n"
 
 {- | Render a 'WhyDependsResult' as self-contained HTML markup.
 
 OUTPUT_MODES-FR-004
 -}
 renderWhyDependsHtml :: WhyDependsResult -> Text
-renderWhyDependsHtml _ = ""
+renderWhyDependsHtml result =
+    doc title body
+  where
+    src = unPackageName (wdSource result)
+    tgt = unPackageName (wdTarget result)
+    title = "Why Depends: " <> src <> " -> " <> tgt
+    paths = wdPaths result
+    renderPath path =
+        "<li>"
+            <> T.intercalate
+                " &#8594; "
+                (map (escapeHtml . unPackageName) path)
+            <> "</li>\n"
+    body =
+        "<h1>Why Depends</h1>\n"
+            <> "<dl>\n"
+            <> dl "Source" (escapeHtml src)
+            <> dl "Target" (escapeHtml tgt)
+            <> dl "Paths Found" (showT (length paths))
+            <> dl "Truncated" (if wdTruncated result then "yes" else "no")
+            <> "</dl>\n"
+            <> "<h2>Dependency Paths</h2>\n"
+            <> if null paths
+                then "<p>No dependency paths found.</p>\n"
+                else
+                    "<ol>\n"
+                        <> T.concat (map renderPath paths)
+                        <> "</ol>\n"
 
 {- | Render a 'DepthResult' as self-contained HTML markup.
 
 OUTPUT_MODES-FR-004
 -}
 renderDepthHtml :: DepthResult -> Text
-renderDepthHtml _ = ""
+renderDepthHtml result =
+    doc title body
+  where
+    depth = drDepth result
+    path = drCriticalPath result
+    title = "Graph Depth: " <> showT depth
+    body =
+        "<h1>Graph Depth</h1>\n"
+            <> "<dl>\n"
+            <> dl "Depth (edges)" (showT depth)
+            <> dl "Critical Path Length" (showT (length path))
+            <> "</dl>\n"
+            <> "<h2>Critical Path</h2>\n"
+            <> if null path
+                then "<p>No path available.</p>\n"
+                else
+                    "<ol>\n"
+                        <> T.concat
+                            ( map
+                                (\p -> "<li>" <> escapeHtml (unPackageName p) <> "</li>\n")
+                                path
+                            )
+                        <> "</ol>\n"
 
 {- | Render a 'HubScoreResult' as self-contained HTML markup.
 
 OUTPUT_MODES-FR-004
 -}
 renderHubScoreHtml :: HubScoreResult -> Text
-renderHubScoreHtml _ = ""
+renderHubScoreHtml result =
+    doc title body
+  where
+    pkg = unPackageName (hsPackage result)
+    title = "Hub Score: " <> pkg
+    body =
+        "<h1>Hub Score</h1>\n"
+            <> "<dl>\n"
+            <> dl "Package" (escapeHtml pkg)
+            <> dl "Hub Score" (showT (hsScore result))
+            <> dl "Fan-In (dependents)" (showT (hsFanIn result))
+            <> dl "Fan-Out (dependencies)" (showT (hsFanOut result))
+            <> "</dl>\n"
 
 {- | Render a 'GraphBuildResult' as self-contained HTML markup.
 
 OUTPUT_MODES-FR-004
 -}
 renderGraphBuildHtml :: GraphBuildResult -> Text
-renderGraphBuildHtml _ = ""
+renderGraphBuildHtml result =
+    doc title body
+  where
+    title = "Dependency Graph Build"
+    g = unDepGraph (gbrGraph result)
+    -- Sort packages for determinism
+    pkgList = sort $ Map.keys g
+    parseInfo = case gbrParseReport result of
+        ParseClean -> "<p>All .cabal files parsed successfully.</p>\n"
+        ParseWithErrors errs ->
+            "<p>Parse errors encountered:</p>\n<ul>\n"
+                <> T.concat
+                    ( map
+                        (const "<li>Parse error</li>\n")
+                        (filter (const True) (T.pack . show <$> [errs]))
+                    )
+                <> "</ul>\n"
+    cabalPaths = sort (gbrCabalPaths result)
+    renderPkg pkg =
+        let deps = fromMaybe Set.empty (Map.lookup pkg g)
+            pkgName = unPackageName pkg
+            depNames = sort $ map unPackageName $ Set.toList deps
+         in "<li><strong>"
+                <> escapeHtml pkgName
+                <> "</strong>"
+                <> ( if null depNames
+                        then " (no internal deps)"
+                        else
+                            " &#8594; "
+                                <> T.intercalate ", " (map escapeHtml depNames)
+                   )
+                <> "</li>\n"
+    body =
+        "<h1>Dependency Graph Build</h1>\n"
+            <> "<dl>\n"
+            <> dl "Total Packages" (showT (Map.size g))
+            <> dl "Cabal Files Discovered" (showT (length cabalPaths))
+            <> "</dl>\n"
+            <> parseInfo
+            <> "<h2>Packages</h2>\n"
+            <> if null pkgList
+                then "<p>No packages found.</p>\n"
+                else
+                    "<ul>\n"
+                        <> T.concat (map renderPkg pkgList)
+                        <> "</ul>\n"
+                        <> "<h2>Discovered Cabal Files</h2>\n"
+                        <> if null cabalPaths
+                            then "<p>No cabal files.</p>\n"
+                            else
+                                "<ul>\n"
+                                    <> T.concat
+                                        (map (\p -> "<li>" <> escapeHtml (T.pack p) <> "</li>\n") cabalPaths)
+                                    <> "</ul>\n"
 
 {- | Render a 'RippleReportResult' as self-contained HTML markup with
 accessible table semantics.
@@ -72,4 +297,39 @@ accessible table semantics.
 OUTPUT_MODES-FR-004 / OUTPUT_MODES-FR-005
 -}
 renderRippleReportHtml :: RippleReportResult -> Text
-renderRippleReportHtml _ = ""
+renderRippleReportHtml result =
+    doc title body
+  where
+    summary = rrSummary result
+    rows = rrRows result
+    title = "Ripple Report"
+    headers =
+        [ "Package"
+        , "Ripple Score"
+        , "Blast Radius"
+        , "Modules"
+        , "Fan-In"
+        , "Fan-Out"
+        ]
+    tableRows =
+        map
+            ( \row ->
+                [ unPackageName (rrName row)
+                , showT (unRippleScore (rrRippleScore row))
+                , showT (rrBlastRadius row)
+                , showT (unModuleCount (rrModules row))
+                , showT (rrFanIn row)
+                , showT (rrFanOut row)
+                ]
+            )
+            rows
+    body =
+        "<h1>Ripple Report</h1>\n"
+            <> "<dl>\n"
+            <> dl "Total Packages" (showT (rsTotalPackages summary))
+            <> dl "Total Edges" (showT (rsTotalEdges summary))
+            <> dl "Graph Depth" (showT (rsGraphDepth summary))
+            <> dl "Total Ripple Score" (showT (unRippleScore (rsTotalRipple summary)))
+            <> "</dl>\n"
+            <> "<h2>Package Rankings</h2>\n"
+            <> accessibleTable "Ripple report package rankings" headers tableRows
