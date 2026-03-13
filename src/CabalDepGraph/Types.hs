@@ -15,11 +15,32 @@ module CabalDepGraph.Types
     , ModuleCount
     , mkModuleCount
     , unModuleCount
+      -- * DeltaRange
+    , DeltaRange (..)
+      -- * Delta
+    , Delta (..)
+      -- * DeltaAnnotation
+    , DeltaAnnotation (..)
+      -- * EvolutionRange
+    , EvolutionRange (..)
+      -- * EvolutionPoint
+    , EvolutionPoint (..)
+      -- * LintConfig
+    , LintConfig (..)
+      -- * LintViolation
+    , LintViolation (..)
+      -- * AppError
+    , AppError (..)
     ) where
 
 import Data.Char (isDigit)
 import Data.Text (Text)
+import Data.Time.Clock (UTCTime)
 import qualified Data.Text as T
+
+------------------------------------------------------------------------
+-- Core opaque newtypes
+------------------------------------------------------------------------
 
 newtype Rev = Rev Text
     deriving (Show, Eq, Ord)
@@ -63,3 +84,86 @@ mkModuleCount n = ModuleCount (max 0 n)
 
 unModuleCount :: ModuleCount -> Int
 unModuleCount (ModuleCount n) = n
+
+------------------------------------------------------------------------
+-- Delta types
+------------------------------------------------------------------------
+
+-- | How to determine the base revision for a delta comparison.
+data DeltaRange
+    = DefaultDelta
+    | ExplicitBase !Rev
+    | ExplicitRange !Rev !Rev
+    deriving (Show, Eq)
+
+-- | A pair of values representing base and head states.
+data Delta a = Delta
+    { deltaBase :: !a
+    , deltaHead :: !a
+    } deriving (Show, Eq)
+
+-- RED: deliberately broken Functor — applies f to base for both fields.
+instance Functor Delta where
+    fmap f (Delta b _h) = Delta (f b) (f b)
+
+-- | Annotation describing how a package changed between two revisions.
+data DeltaAnnotation
+    = New
+    | Removed
+    | Changed
+    | Unchanged
+    deriving (Show, Eq, Ord, Enum, Bounded)
+
+------------------------------------------------------------------------
+-- Evolution types
+------------------------------------------------------------------------
+
+-- | A range of revisions to analyse for evolution.
+data EvolutionRange = EvolutionRange
+    { erFrom :: !Rev
+    , erTo   :: !Rev
+    } deriving (Show, Eq)
+
+-- | A single point in a package's evolution timeline.
+data EvolutionPoint a = EvolutionPoint
+    { epCommit :: !CommitSHA
+    , epDate   :: !UTCTime
+    , epValue  :: !a
+    } deriving (Show, Eq, Functor)
+
+------------------------------------------------------------------------
+-- Lint types
+------------------------------------------------------------------------
+
+-- | Threshold configuration for lint checks.
+data LintConfig = LintConfig
+    { lcMaxRippleScore :: !(Maybe Int)
+    , lcMaxDepWeight   :: !(Maybe Int)
+    , lcMaxDepth       :: !(Maybe Int)
+    , lcMaxIncrease    :: !(Maybe Int)
+    } deriving (Show, Eq)
+
+-- | A single lint violation for a package.
+data LintViolation = LintViolation
+    { lvPackage   :: !PackageName
+    , lvMetric    :: !Text
+    , lvActual    :: !Int
+    , lvThreshold :: !Int
+    } deriving (Show, Eq)
+
+------------------------------------------------------------------------
+-- Application errors
+------------------------------------------------------------------------
+
+-- | Errors that can occur during application execution.
+data AppError
+    = UnknownPackage !PackageName ![PackageName]
+    | DuplicatePackage !PackageName !FilePath !FilePath
+    | CabalParseError !FilePath !Text
+    | GitError !Text
+    | InvalidRevision !Rev !Text
+    | NoBaseBranch
+    | MutuallyExclusiveFlags !Text !Text
+    | LintWithoutThresholds
+    | EvolutionNotSupported !Text
+    deriving (Show, Eq)

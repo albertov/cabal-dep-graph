@@ -21,10 +21,12 @@ library
   hs-source-dirs:  src
   exposed-modules:
     CabalDepGraph
+    CabalDepGraph.Output.Types
     CabalDepGraph.Types
   build-depends:
     , base >=4.17 && <5
     , text >=1.2  && <3
+    , time >=1.11 && <2
 
 executable cabal-dep-graph
   import:         lang
@@ -44,6 +46,7 @@ test-suite cabal-dep-graph-test
     , cabal-dep-graph
     , directory       >=1.3 && <2
     , hspec           >=2.11 && <3
+    , time            >=1.11 && <2
 
 benchmark cabal-dep-graph-bench
   import:         lang

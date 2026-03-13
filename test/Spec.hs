@@ -1,13 +1,26 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
+import CabalDepGraph.Output.Types
+    ( ColorMode (..)
+    , OutputFormat (..)
+    )
 import CabalDepGraph.Types
-    ( mkCommitSHA
+    ( AppError (..)
+    , Delta (..)
+    , DeltaAnnotation (..)
+    , DeltaRange (..)
+    , EvolutionPoint (..)
+    , mkCommitSHA
     , mkModuleCount
+    , mkPackageName
+    , mkRev
     , unModuleCount
     )
 import Control.Monad (forM_)
 import Data.Either (isLeft, isRight)
+import Data.Time.Clock (UTCTime (..))
+import Data.Time.Calendar (fromGregorian)
 import System.Directory (doesDirectoryExist, doesFileExist)
 import Test.Hspec
 
@@ -83,3 +96,120 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             it "preserves non-negative value unchanged" $
                 unModuleCount (mkModuleCount 42) `shouldBe` 42
+
+    -- cabal-graph-9mb.8.2: exhaustive constructor checks for sum types
+    describe "Sum type exhaustiveness" $ do
+        describe "DeltaRange" $ do
+            it "covers DefaultDelta" $
+                deltaRangeLabel DefaultDelta `shouldBe` "DefaultDelta"
+            it "covers ExplicitBase" $
+                deltaRangeLabel (ExplicitBase (mkRev "main"))
+                    `shouldBe` "ExplicitBase"
+            it "covers ExplicitRange" $
+                deltaRangeLabel (ExplicitRange (mkRev "v1") (mkRev "v2"))
+                    `shouldBe` "ExplicitRange"
+
+        describe "DeltaAnnotation" $ do
+            it "covers New" $
+                deltaAnnotationLabel New `shouldBe` "New"
+            it "covers Removed" $
+                deltaAnnotationLabel Removed `shouldBe` "Removed"
+            it "covers Changed" $
+                deltaAnnotationLabel Changed `shouldBe` "Changed"
+            it "covers Unchanged" $
+                deltaAnnotationLabel Unchanged `shouldBe` "Unchanged"
+
+        describe "OutputFormat" $ do
+            it "covers Terminal" $
+                outputFormatLabel (Terminal Auto) `shouldBe` "Terminal"
+            it "covers Json" $
+                outputFormatLabel Json `shouldBe` "Json"
+            it "covers Html" $
+                outputFormatLabel Html `shouldBe` "Html"
+
+        describe "AppError" $ do
+            it "covers UnknownPackage" $
+                appErrorLabel (UnknownPackage (mkPackageName "x") [])
+                    `shouldBe` "UnknownPackage"
+            it "covers DuplicatePackage" $
+                appErrorLabel (DuplicatePackage (mkPackageName "x") "a" "b")
+                    `shouldBe` "DuplicatePackage"
+            it "covers CabalParseError" $
+                appErrorLabel (CabalParseError "f" "e")
+                    `shouldBe` "CabalParseError"
+            it "covers GitError" $
+                appErrorLabel (GitError "e")
+                    `shouldBe` "GitError"
+            it "covers InvalidRevision" $
+                appErrorLabel (InvalidRevision (mkRev "r") "e")
+                    `shouldBe` "InvalidRevision"
+            it "covers NoBaseBranch" $
+                appErrorLabel NoBaseBranch
+                    `shouldBe` "NoBaseBranch"
+            it "covers MutuallyExclusiveFlags" $
+                appErrorLabel (MutuallyExclusiveFlags "a" "b")
+                    `shouldBe` "MutuallyExclusiveFlags"
+            it "covers LintWithoutThresholds" $
+                appErrorLabel LintWithoutThresholds
+                    `shouldBe` "LintWithoutThresholds"
+            it "covers EvolutionNotSupported" $
+                appErrorLabel (EvolutionNotSupported "e")
+                    `shouldBe` "EvolutionNotSupported"
+
+    -- cabal-graph-9mb.8.2: Functor laws
+    describe "Functor laws" $ do
+        describe "Delta" $ do
+            it "identity: fmap id x == x" $
+                fmap id (Delta (1 :: Int) 2) `shouldBe` Delta 1 2
+            it "composition: fmap (g . f) x == (fmap g . fmap f) x" $
+                let f = (+ 10) :: Int -> Int
+                    g = (* 2) :: Int -> Int
+                    x = Delta (3 :: Int) 7
+                in  fmap (g . f) x `shouldBe` (fmap g . fmap f) x
+
+        describe "EvolutionPoint" $ do
+            it "identity: fmap id x == x" $
+                fmap id sampleEP `shouldBe` sampleEP
+            it "composition: fmap (g . f) x == (fmap g . fmap f) x" $
+                let f = (+ 10) :: Int -> Int
+                    g = (* 2) :: Int -> Int
+                in  fmap (g . f) sampleEP `shouldBe` (fmap g . fmap f) sampleEP
+
+------------------------------------------------------------------------
+-- Helpers: exhaustive labellers (compiler enforces completeness via
+-- -Wincomplete-uni-patterns)
+------------------------------------------------------------------------
+
+deltaRangeLabel :: DeltaRange -> String
+deltaRangeLabel DefaultDelta        = "DefaultDelta"
+deltaRangeLabel (ExplicitBase _)    = "ExplicitBase"
+deltaRangeLabel (ExplicitRange _ _) = "ExplicitRange"
+
+deltaAnnotationLabel :: DeltaAnnotation -> String
+deltaAnnotationLabel New       = "New"
+deltaAnnotationLabel Removed   = "Removed"
+deltaAnnotationLabel Changed   = "Changed"
+deltaAnnotationLabel Unchanged = "Unchanged"
+
+outputFormatLabel :: OutputFormat -> String
+outputFormatLabel (Terminal _) = "Terminal"
+outputFormatLabel Json         = "Json"
+outputFormatLabel Html         = "Html"
+
+appErrorLabel :: AppError -> String
+appErrorLabel (UnknownPackage _ _)       = "UnknownPackage"
+appErrorLabel (DuplicatePackage _ _ _)   = "DuplicatePackage"
+appErrorLabel (CabalParseError _ _)      = "CabalParseError"
+appErrorLabel (GitError _)               = "GitError"
+appErrorLabel (InvalidRevision _ _)      = "InvalidRevision"
+appErrorLabel NoBaseBranch               = "NoBaseBranch"
+appErrorLabel (MutuallyExclusiveFlags _ _) = "MutuallyExclusiveFlags"
+appErrorLabel LintWithoutThresholds      = "LintWithoutThresholds"
+appErrorLabel (EvolutionNotSupported _)  = "EvolutionNotSupported"
+
+-- | Sample EvolutionPoint for functor law tests.
+sampleEP :: EvolutionPoint Int
+sampleEP =
+    let Right sha = mkCommitSHA "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+        epoch = UTCTime (fromGregorian 2024 1 1) 0
+    in  EvolutionPoint sha epoch 42
