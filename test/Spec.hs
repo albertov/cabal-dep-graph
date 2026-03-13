@@ -1687,6 +1687,34 @@ spec = describe "CabalDepGraph scaffold" $ do
                             drCriticalPath result
                                 `shouldBe` map mkPackageName ["a", "b", "c", "d"]
 
+        -- \| DEPTH-FR-002 non-root: in chain a->b->c->d, packageDepth b must be
+        -- depth 2 with critical path [b,c,d] (b is not the root of the full chain).
+        -- STUB: returns Right (mkDepthResult []) → drDepth=0 ≠ 2 → fails.
+        it "DEPTH-FR-002: packageDepth b in chain a->b->c->d reports depth 2 path [b,c,d]" $
+            case buildGraph chainPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case packageDepth g (mkPackageName "b") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            drDepth result `shouldBe` 2
+                            drCriticalPath result
+                                `shouldBe` map mkPackageName ["b", "c", "d"]
+
+        -- \| DEPTH-EDGE-001 graphDepth singleton: graphDepth on a graph containing
+        -- only the leaf package [d] (no deps) must report depth 0.
+        -- Path expectation is consistent with the packageDepth singleton case: [d].
+        -- STUB: returns mkDepthResult [] → drDepth=0 matches but drCriticalPath=[] ≠ [d] → fails.
+        it "DEPTH-EDGE-001: graphDepth on singleton graph [d] reports depth 0 path [d]" $
+            case buildGraph [piD] of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let result = graphDepth g
+                    drDepth result `shouldBe` 0
+                    drCriticalPath result `shouldBe` [mkPackageName "d"]
+
         -- \| DEPTH-EDGE-001: single package with no deps reports depth 0 and path [pkg].
         -- STUB: returns Right (mkDepthResult []) → drCriticalPath=[] ≠ [d] → fails.
         it "DEPTH-EDGE-001: single package d with no deps has depth 0 and path [d]" $
