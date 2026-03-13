@@ -1,6 +1,7 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
+import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
@@ -47,6 +48,7 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (evaluate)
 import Control.Monad (forM_)
+import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
 import Data.List (isSuffixOf)
@@ -109,6 +111,92 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "empty dir has .gitkeep" $ do
             exists <- doesFileExist "test/fixtures/empty/.gitkeep"
             exists `shouldBe` True
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.CabalParser RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.CabalParser" $ do
+        -- | GRAPH_CONSTRUCTION-SC-006: well-formed cabal files parse successfully.
+        -- RED: stub returns placeholder PackageInfo, so name assertion fails.
+        it "GRAPH_CONSTRUCTION-SC-006: chain/a.cabal parses to Right PackageInfo with correct name" $ do
+            bytes <- BS.readFile "test/fixtures/chain/a.cabal"
+            case parseCabalFile "test/fixtures/chain/a.cabal" bytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info ->
+                    piName info `shouldBe` mkPackageName "chain-a"
+
+        -- | GRAPH_CONSTRUCTION-SC-007 + FR-003: malformed cabal yields Left
+        -- ParseError carrying the original file path and non-empty details.
+        -- RED: stub returns Right for any non-empty path, so this fails.
+        it "GRAPH_CONSTRUCTION-SC-007+FR-003: malformed bytes yield Left ParseError with file path" $ do
+            let malformed = "this is not a valid cabal file @@@@"
+                fp = "test/fixtures/chain/a.cabal"
+            case parseCabalFile fp (BC8.pack malformed) of
+                Right _ ->
+                    expectationFailure "expected Left ParseError but got Right"
+                Left err -> do
+                    pePath err `shouldBe` fp
+                    T.null (peMessage err) `shouldBe` False
+
+        -- | GRAPH_CONSTRUCTION-SC-008 + SC-009 + FR-004: library deps AND
+        -- conditional deps collected for chain/a.
+        -- chain/a library depends on: base, chain-b; conditional (flag dev):
+        -- pretty-simple.
+        -- RED: stub sets piDependencies = Set.empty → required deps absent.
+        it "GRAPH_CONSTRUCTION-SC-008+SC-009+FR-004: chain/a deps include base, chain-b, pretty-simple" $ do
+            bytes <- BS.readFile "test/fixtures/chain/a.cabal"
+            case parseCabalFile "test/fixtures/chain/a.cabal" bytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info -> do
+                    let deps = piDependencies info
+                    Set.member (mkPackageName "base") deps `shouldBe` True
+                    Set.member (mkPackageName "chain-b") deps `shouldBe` True
+                    -- SC-009: conditional (flag-gated) dep must also be collected
+                    Set.member (mkPackageName "pretty-simple") deps `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-SC-010 + FR-004: test-suite deps included.
+        -- chain/c test-suite depends on: base, chain-c.
+        -- RED: stub sets piDependencies = Set.empty → missing.
+        it "GRAPH_CONSTRUCTION-SC-010+FR-004: chain/c deps include base and chain-c (test-suite)" $ do
+            bytes <- BS.readFile "test/fixtures/chain/c.cabal"
+            case parseCabalFile "test/fixtures/chain/c.cabal" bytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info -> do
+                    let deps = piDependencies info
+                    Set.member (mkPackageName "base") deps `shouldBe` True
+                    Set.member (mkPackageName "chain-c") deps `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-SC-013 + FR-006: module count sums all
+        -- components; chain/c library has exposed-modules + other-modules = 2.
+        -- RED: stub returns mkModuleCount 0 → assertion fails.
+        it "GRAPH_CONSTRUCTION-SC-013+FR-006: chain/c module count is 2" $ do
+            bytes <- BS.readFile "test/fixtures/chain/c.cabal"
+            case parseCabalFile "test/fixtures/chain/c.cabal" bytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info ->
+                    unModuleCount (piModuleCount info) `shouldBe` 2
+
+        -- | GRAPH_CONSTRUCTION-SC-014 + FR-006: no module declarations → count
+        -- is zero; chain/d library has neither exposed-modules nor other-modules.
+        -- RED: stub also returns 0 but for the wrong reason — the GREEN impl
+        -- must derive it from actual content.  This test PASSES in RED but is
+        -- included as an explicit specification anchor.
+        it "GRAPH_CONSTRUCTION-SC-014+FR-006: chain/d module count is 0 (no module declarations)" $ do
+            bytes <- BS.readFile "test/fixtures/chain/d.cabal"
+            case parseCabalFile "test/fixtures/chain/d.cabal" bytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info ->
+                    unModuleCount (piModuleCount info) `shouldBe` 0
 
     describe "CabalDepGraph.Types" $ do
         describe "mkCommitSHA" $ do
