@@ -1,7 +1,8 @@
--- | Git interaction primitives for cabal-dep-graph.
---
--- All git I/O goes through the 'GitOps' service record; production
--- implementations use Shelly for process execution.
+{- | Git interaction primitives for cabal-dep-graph.
+
+All git I/O goes through the 'GitOps' service record; production
+implementations use Shelly for process execution.
+-}
 module CabalDepGraph.Git (
     -- * Service record
     GitOps (..),
@@ -10,25 +11,35 @@ module CabalDepGraph.Git (
     mkGitOps,
 ) where
 
-import CabalDepGraph.Types (CommitSHA, Rev, mkRev)
+import CabalDepGraph.Types (CommitSHA, Rev, mkCommitSHA, mkRev, unRev)
+import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
+import Data.List (isSuffixOf)
+import Data.Text (Text)
+import qualified Data.Text as T
+import Data.Text.Encoding (encodeUtf8)
 import Data.Time.Clock (UTCTime)
+import Data.Time.Format (defaultTimeLocale, parseTimeM)
+import Shelly (run, shelly, silently)
 import Prelude hiding (readFile)
 
 ------------------------------------------------------------------------
 -- Service record
 ------------------------------------------------------------------------
 
--- | Operations for interacting with a git repository.
---
--- All fields are strict to avoid thunk accumulation.
+{- | Operations for interacting with a git repository.
+
+All fields are strict to avoid thunk accumulation.
+-}
 data GitOps m = GitOps
     { listFiles :: !(Rev -> m [FilePath])
-    -- ^ List all files tracked by git at the given revision
-    -- (GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree).
+    {- ^ List all files tracked by git at the given revision
+    (GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree).
+    -}
     , readFile :: !(Rev -> FilePath -> m ByteString)
-    -- ^ Read the raw byte content of a file at the given revision
-    -- (GRAPH_CONSTRUCTION-FR-002: read file contents via git show).
+    {- ^ Read the raw byte content of a file at the given revision
+    (GRAPH_CONSTRUCTION-FR-002: read file contents via git show).
+    -}
     , mergeBase :: !(Rev -> Rev -> m Rev)
     -- ^ Compute the merge-base of two revisions.
     , logCabalCommits :: !(Rev -> Rev -> m [(CommitSHA, UTCTime)])
@@ -39,9 +50,10 @@ data GitOps m = GitOps
 -- Production implementation
 ------------------------------------------------------------------------
 
--- | Construct a production 'GitOps' backed by Shelly process calls.
---
--- GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+{- | Construct a production 'GitOps' backed by Shelly process calls.
+
+GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+-}
 mkGitOps :: GitOps IO
 mkGitOps =
     GitOps
@@ -51,19 +63,70 @@ mkGitOps =
         , logCabalCommits = prodLogCabalCommits
         }
 
--- | GRAPH_CONSTRUCTION-FR-001 + GRAPH_CONSTRUCTION-NFR-001
+{- | Run a git command via Shelly, returning trimmed stdout.
+
+GRAPH_CONSTRUCTION-NFR-001: shelly proc boundary.
+-}
+gitRun :: [Text] -> IO Text
+gitRun args = shelly . silently $ run "git" args
+
+{- | GRAPH_CONSTRUCTION-FR-001 + GRAPH_CONSTRUCTION-NFR-001
+
+Runs @git ls-tree -r --name-only \<rev\>@ and returns all file paths.
+-}
 prodListFiles :: Rev -> IO [FilePath]
-prodListFiles _rev = pure []
+prodListFiles rev = do
+    out <- gitRun ["ls-tree", "-r", "--name-only", unRev rev]
+    let allFiles = filter (not . T.null) (T.lines out)
+    pure $
+        filter (".cabal" `isSuffixOf`) $
+            map T.unpack allFiles
 
--- | GRAPH_CONSTRUCTION-FR-002 + GRAPH_CONSTRUCTION-SC-004 + GRAPH_CONSTRUCTION-SC-005
--- + GRAPH_CONSTRUCTION-NFR-001
+{- | GRAPH_CONSTRUCTION-FR-002 + GRAPH_CONSTRUCTION-SC-004 + GRAPH_CONSTRUCTION-SC-005
++ GRAPH_CONSTRUCTION-NFR-001
+
+Runs @git show \<rev\>:\<path\>@ and returns the file content as 'ByteString'.
+The 'encodeUtf8' mirrors what @readProcess@ + 'BC8.pack' does in the tests.
+-}
 prodReadFile :: Rev -> FilePath -> IO ByteString
-prodReadFile _rev _path = pure mempty
+prodReadFile rev path = do
+    let ref = unRev rev <> ":" <> T.pack path
+    out <- gitRun ["show", ref]
+    pure (encodeUtf8 out)
 
--- | GRAPH_CONSTRUCTION-NFR-001
+{- | GRAPH_CONSTRUCTION-NFR-001
+
+Runs @git merge-base \<rev1\> \<rev2\>@ and returns the result as 'Rev'.
+-}
 prodMergeBase :: Rev -> Rev -> IO Rev
-prodMergeBase _rev1 _rev2 = pure (mkRev "")
+prodMergeBase rev1 rev2 = do
+    out <- gitRun ["merge-base", unRev rev1, unRev rev2]
+    pure (mkRev (T.strip out))
 
--- | GRAPH_CONSTRUCTION-NFR-001
+{- | GRAPH_CONSTRUCTION-NFR-001
+
+Runs @git log \<from\>..\<to\> --pretty=format:\"%H %aI\" -- *.cabal@
+and parses each line into a @(CommitSHA, UTCTime)@ pair, skipping
+malformed lines.
+-}
 prodLogCabalCommits :: Rev -> Rev -> IO [(CommitSHA, UTCTime)]
-prodLogCabalCommits _from _to = pure []
+prodLogCabalCommits from to = do
+    let range = unRev from <> ".." <> unRev to
+    out <- gitRun ["log", range, "--pretty=format:%H %aI", "--", "*.cabal"]
+    let ls = filter (not . T.null) (T.lines out)
+    pure (concatMap parseLine ls)
+  where
+    parseLine :: Text -> [(CommitSHA, UTCTime)]
+    parseLine line =
+        case T.splitAt 40 line of
+            (sha, rest)
+                | T.length sha == 40
+                , Just ts <- parseISO8601 (T.unpack (T.drop 1 rest))
+                , Right csha <- mkCommitSHA sha ->
+                    [(csha, ts)]
+            _ -> []
+
+    parseISO8601 :: String -> Maybe UTCTime
+    parseISO8601 s =
+        parseTimeM True defaultTimeLocale "%Y-%m-%dT%H:%M:%S%z" s
+            <|> parseTimeM True defaultTimeLocale "%Y-%m-%dT%H:%M:%S%Z" s

@@ -509,8 +509,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                  in wdTruncated result `shouldBe` True
 
     describe "CabalDepGraph.Git" $ do
-        -- | GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree.
-        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        -- \| GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree.
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
         -- Adversarial cycle 2 upgrade: compute expected set from
         -- `git ls-tree -r --name-only HEAD`, filter to .cabal, then assert
         -- set equality with the listFiles output.  The stub returns [] so
@@ -529,10 +529,10 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Exact set equality — stub returns Set.fromList [] ≠ expectedSet
             actualSet `shouldBe` expectedSet
 
-        -- | GRAPH_CONSTRUCTION-FR-002: read file contents via git show.
-        -- | GRAPH_CONSTRUCTION-SC-004: file at HEAD can be read via
-        -- |   git show HEAD:<path>.
-        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        -- \| GRAPH_CONSTRUCTION-FR-002: read file contents via git show.
+        -- \| GRAPH_CONSTRUCTION-SC-004: file at HEAD can be read via
+        -- \|   git show HEAD:<path>.
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
         -- Adversarial cycle 2 upgrade: assert exact byte equality with the
         -- output of `git show HEAD:cabal-dep-graph.cabal`.  The stub returns
         -- mempty so this will fail.
@@ -545,10 +545,10 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Exact byte equality — stub returns mempty ≠ expectedBytes
             actualBytes `shouldBe` expectedBytes
 
-        -- | GRAPH_CONSTRUCTION-SC-005: file at a non-HEAD revision can be read
-        -- |   via git show <rev>:<path>.
-        -- | GRAPH_CONSTRUCTION-FR-002: same contract as HEAD but with resolved SHA.
-        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        -- \| GRAPH_CONSTRUCTION-SC-005: file at a non-HEAD revision can be read
+        -- \|   via git show <rev>:<path>.
+        -- \| GRAPH_CONSTRUCTION-FR-002: same contract as HEAD but with resolved SHA.
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
         -- Adversarial cycle 2 upgrade: resolve HEAD~1 to a concrete SHA, then
         -- assert exact byte equality with `git show <sha>:cabal-dep-graph.cabal`.
         -- The stub ignores rev and returns mempty so the assertion will fail.
@@ -565,8 +565,8 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Exact byte equality — stub returns mempty ≠ expectedBytes
             actualBytes `shouldBe` expectedBytes
 
-        -- | GRAPH_CONSTRUCTION-SC-005 (mergeBase companion – retained)
-        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        -- \| GRAPH_CONSTRUCTION-SC-005 (mergeBase companion – retained)
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
         it "mergeBase HEAD HEAD returns non-empty rev" $ do
             rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
             T.null (unRev rev) `shouldBe` False
