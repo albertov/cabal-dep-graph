@@ -1,0 +1,52 @@
+cabal-version: 3.0
+name:          cabal-dep-graph
+version:       0.1.0.0
+synopsis:      Dependency graph analysis for Cabal projects
+license:       BSD-3-Clause
+build-type:    Simple
+
+common lang
+  default-language: GHC2021
+  default-extensions:
+    BangPatterns
+    OverloadedStrings
+    QuasiQuotes
+    StrictData
+  ghc-options:
+    -Wall -Wcompat -Wincomplete-record-updates
+    -Wincomplete-uni-patterns -Wredundant-constraints
+
+library
+  import:          lang
+  hs-source-dirs:  src
+  exposed-modules: CabalDepGraph
+  build-depends:
+    , base >=4.17 && <5
+
+executable cabal-dep-graph
+  import:         lang
+  hs-source-dirs: app
+  main-is:        Main.hs
+  build-depends:
+    , base            >=4.17 && <5
+    , cabal-dep-graph
+
+test-suite cabal-dep-graph-test
+  import:         lang
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Spec.hs
+  build-depends:
+    , base            >=4.17 && <5
+    , cabal-dep-graph
+    , hspec           >=2.11 && <3
+
+benchmark cabal-dep-graph-bench
+  import:         lang
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: bench
+  main-is:        Main.hs
+  build-depends:
+    , base            >=4.17 && <5
+    , cabal-dep-graph
+    , criterion       >=1.6 && <2
