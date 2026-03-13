@@ -48,11 +48,13 @@ import Control.Exception (evaluate)
 import Control.Monad (forM_)
 import Data.ByteString qualified as BS
 import Data.Either (isLeft, isRight)
+import Data.List (isSuffixOf)
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
 import System.Directory (doesDirectoryExist, doesFileExist)
+import System.Process (readProcess)
 import Test.Hspec
 
 main :: IO ()
@@ -509,19 +511,48 @@ spec = describe "CabalDepGraph scaffold" $ do
     describe "CabalDepGraph.Git" $ do
         -- | GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree.
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
-        it "listFiles HEAD includes cabal-dep-graph.cabal" $ do
+        -- Strengthened: all returned paths must carry a .cabal suffix AND
+        -- the list must be non-empty (i.e. the implementation actually returns
+        -- real files, not an empty stub).
+        it "listFiles HEAD returns only .cabal paths and at least one of them" $ do
             files <- listFiles mkGitOps (mkRev "HEAD")
-            files `shouldContain` ["cabal-dep-graph.cabal"]
+            -- Non-empty: stub returns [] which will fail this guard
+            length files `shouldSatisfy` (>= 1)
+            -- Every path must have a .cabal suffix (structural invariant)
+            let nonCabal = filter (not . isSuffixOf ".cabal") files
+            nonCabal `shouldBe` []
 
         -- | GRAPH_CONSTRUCTION-FR-002: read file contents via git show.
-        -- | GRAPH_CONSTRUCTION-SC-004: discovered file at HEAD can be read via git show HEAD:<path>.
+        -- | GRAPH_CONSTRUCTION-SC-004: discovered file at HEAD can be read via
+        -- |   git show HEAD:<path>.
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
-        it "readFile HEAD cabal-dep-graph.cabal contains package name bytes" $ do
+        -- Strengthened: check exact file prefix AND minimum byte length,
+        -- not just a substring match.  The file must begin with the cabal
+        -- stanza header and be at least 500 bytes long.
+        it "readFile HEAD cabal-dep-graph.cabal has exact cabal-version prefix and sufficient size" $ do
             bytes <- Git.readFile mkGitOps (mkRev "HEAD") "cabal-dep-graph.cabal"
-            let needle = "name:          cabal-dep-graph"
-            BS.isInfixOf needle bytes `shouldBe` True
+            -- Exact opening bytes of every cabal-dep-graph.cabal version
+            let expectedPrefix = "cabal-version: 3.0\n"
+            BS.isPrefixOf expectedPrefix bytes `shouldBe` True
+            -- Stub returns mempty (0 bytes); real file is >500 bytes
+            BS.length bytes `shouldSatisfy` (>= 500)
 
-        -- | GRAPH_CONSTRUCTION-SC-005: discovered file at rev abc123 can be read via git show abc123:<path>.
+        -- | GRAPH_CONSTRUCTION-SC-005: file at a non-HEAD revision can be read
+        -- |   via git show <rev>:<path>.
+        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        -- Resolves HEAD~1 at runtime so the test is deterministic without
+        -- hard-coding a SHA.  Stub prodReadFile ignores the rev and returns
+        -- mempty, so the prefix assertion will fail.
+        it "readFile at parent rev (HEAD~1) reads cabal-dep-graph.cabal correctly" $ do
+            -- Resolve parent rev at runtime
+            rawSha <- readProcess "git" ["rev-parse", "HEAD~1"] ""
+            let parentRev = mkRev (T.pack (filter (/= '\n') rawSha))
+            bytes <- Git.readFile mkGitOps parentRev "cabal-dep-graph.cabal"
+            -- The cabal file existed at the parent commit and starts the same way
+            let expectedPrefix = "cabal-version: 3.0\n"
+            BS.isPrefixOf expectedPrefix bytes `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-SC-005 (mergeBase companion – retained)
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
         it "mergeBase HEAD HEAD returns non-empty rev" $ do
             rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
