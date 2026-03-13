@@ -30,7 +30,7 @@ import qualified Distribution.Package as Cabal
 import qualified Distribution.PackageDescription as PD
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec.Error (PError (..))
-import Distribution.Types.CondTree (CondBranch (..), CondTree (..))
+import Distribution.Types.CondTree (CondBranch (..), CondTree (..), ignoreConditions)
 
 {- | Parse a @.cabal@ file from its raw bytes.
 
@@ -110,18 +110,12 @@ collectAll gpd = (deps, mods)
 -- CondTree traversal
 -- ---------------------------------------------------------------------------
 
-{- | Collect all dependencies from a 'CondTree', ignoring conditions.
-Both the if-true and if-false branches are included conservatively.
+{- | Collect all dependencies from a 'CondTree' using 'ignoreConditions'.
+All conditional branches (e.g. @if flag(dev)@) are included conservatively,
+satisfying FR-004/SC-009.
 -}
-collectDepsFromTree :: CondTree v [PD.Dependency] a -> Set PackageName
-collectDepsFromTree tree =
-    depsFromConstraints (condTreeConstraints tree)
-        `Set.union` Set.unions (map collectDepsFromBranch (condTreeComponents tree))
-
-collectDepsFromBranch :: CondBranch v [PD.Dependency] a -> Set PackageName
-collectDepsFromBranch branch =
-    collectDepsFromTree (condBranchIfTrue branch)
-        `Set.union` maybe Set.empty collectDepsFromTree (condBranchIfFalse branch)
+collectDepsFromTree :: (Semigroup a) => CondTree v [PD.Dependency] a -> Set PackageName
+collectDepsFromTree = depsFromConstraints . snd . ignoreConditions
 
 -- | Convert a list of 'PD.Dependency' values to a 'Set' of our 'PackageName'.
 depsFromConstraints :: [PD.Dependency] -> Set PackageName
