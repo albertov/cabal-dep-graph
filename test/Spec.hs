@@ -13,6 +13,7 @@ import CabalDepGraph.Output.Types (
  )
 import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
+import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
@@ -56,7 +57,8 @@ import Control.Monad (forM_)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
-import Data.List (isSuffixOf)
+import Data.List (isSuffixOf, sort, sortBy)
+import Data.Ord (Down (..), comparing)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
@@ -1736,6 +1738,157 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
                     case packageDepth g (mkPackageName "no-such-pkg") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg _) ->
+                            pkg `shouldBe` mkPackageName "no-such-pkg"
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.HubScore RED tests
+    -- -----------------------------------------------------------------------
+    -- Fixture graph topology:
+    --
+    --   dep-a ←──┐
+    --   dep-b ←──┤
+    --   dep-c ←──┤── hub ←── p1 .. p8   (8 consumers)
+    --   dep-d ←──┘
+    --
+    -- hub:   fanIn=8, fanOut=4, score=32
+    -- p1:    fanIn=0, fanOut=1, score=0   (SC-002: fanIn=0 & fanOut>0)
+    -- dep-a: fanIn=1, fanOut=0, score=0   (SC-003: fanIn>0 & fanOut=0)
+    describe "CabalDepGraph.Query.HubScore" $ do
+        let mkPI name deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount 0)
+
+            piHub = mkPI "hub" ["dep-a", "dep-b", "dep-c", "dep-d"]
+            piDepA = mkPI "dep-a" []
+            piDepB = mkPI "dep-b" []
+            piDepC = mkPI "dep-c" []
+            piDepD = mkPI "dep-d" []
+            piP1 = mkPI "p1" ["hub"]
+            piP2 = mkPI "p2" ["hub"]
+            piP3 = mkPI "p3" ["hub"]
+            piP4 = mkPI "p4" ["hub"]
+            piP5 = mkPI "p5" ["hub"]
+            piP6 = mkPI "p6" ["hub"]
+            piP7 = mkPI "p7" ["hub"]
+            piP8 = mkPI "p8" ["hub"]
+
+            hubPkgs =
+                [ piHub
+                , piDepA
+                , piDepB
+                , piDepC
+                , piDepD
+                , piP1
+                , piP2
+                , piP3
+                , piP4
+                , piP5
+                , piP6
+                , piP7
+                , piP8
+                ]
+
+        -- | HUB_SCORE-SC-001: hub has fanIn=8, fanOut=4, score=32.
+        -- RED stub returns 0/0/0 → all three field assertions fail.
+        it "HUB_SCORE-SC-001: hub with fanIn=8 fanOut=4 yields score=32" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case hubScore g (mkPackageName "hub") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            hsFanIn result `shouldBe` 8
+                            hsFanOut result `shouldBe` 4
+                            hsScore result `shouldBe` 32
+
+        -- | HUB_SCORE-SC-002: package with fanIn=0 and fanOut>0 scores 0.
+        -- p1 depends on hub (fanOut=1) and nobody depends on p1 (fanIn=0).
+        -- RED stub returns fanOut=0 instead of 1 → fanOut assertion fails.
+        it "HUB_SCORE-SC-002: p1 with fanIn=0 fanOut=1 yields score=0" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case hubScore g (mkPackageName "p1") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            hsFanIn result `shouldBe` 0
+                            hsFanOut result `shouldBe` 1
+                            hsScore result `shouldBe` 0
+
+        -- | HUB_SCORE-SC-003: package with fanIn>0 and fanOut=0 scores 0.
+        -- dep-a has no internal deps (fanOut=0) and hub depends on it (fanIn=1).
+        -- RED stub returns fanIn=0 instead of 1 → fanIn assertion fails.
+        it "HUB_SCORE-SC-003: dep-a with fanIn=1 fanOut=0 yields score=0" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case hubScore g (mkPackageName "dep-a") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            hsFanIn result `shouldBe` 1
+                            hsFanOut result `shouldBe` 0
+                            hsScore result `shouldBe` 0
+
+        -- | HUB_SCORE-SC-004: result includes all three fields with correct values.
+        -- Verified by asserting all of hsScore, hsFanIn, hsFanOut on the hub result.
+        -- RED stub returns 0/0/0 → score=32 assertion fails.
+        it "HUB_SCORE-SC-004: hubScore result exposes hsScore hsFanIn hsFanOut" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case hubScore g (mkPackageName "hub") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            hsScore result `shouldBe` (hsFanIn result * hsFanOut result)
+                            hsScore result `shouldBe` 32
+                            hsFanIn result `shouldBe` 8
+                            hsFanOut result `shouldBe` 4
+
+        -- | HUB_SCORE-SC-005 / FR-003: hubScores returns all packages sorted descending.
+        -- hub has the highest score (32) so it must appear first.
+        -- RED stub assigns every package score=0 → hub is not first → first-element fails.
+        it "HUB_SCORE-SC-005/FR-003: hubScores returns all packages sorted by score descending" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let results = hubScores g
+                    -- Must include all 13 packages
+                    length results `shouldBe` 13
+                    -- hub must be first with score 32
+                    case results of
+                        [] -> expectationFailure "hubScores returned empty list"
+                        (r : _) -> do
+                            hsPackage r `shouldBe` mkPackageName "hub"
+                            hsScore r `shouldBe` 32
+                    -- List must be non-increasing by score
+                    let scores = map hsScore results
+                    scores `shouldBe` sortBy (comparing Down) scores
+
+        -- | Unknown package returns Left (UnknownPackage pkg suggestions).
+        -- RED stub already returns Left for unknown packages → this test PASSES.
+        it "hubScore returns Left UnknownPackage for unknown package" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case hubScore g (mkPackageName "no-such-pkg") of
                         Right _ ->
                             expectationFailure
                                 "expected Left UnknownPackage but got Right"
