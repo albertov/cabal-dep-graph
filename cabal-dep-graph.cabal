@@ -23,6 +23,7 @@ library
     CabalDepGraph
     CabalDepGraph.CabalParser
     CabalDepGraph.Git
+    CabalDepGraph.Graph
     CabalDepGraph.Output.Types
     CabalDepGraph.Score.Types
     CabalDepGraph.Types

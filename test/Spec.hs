@@ -5,6 +5,7 @@ import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
+import CabalDepGraph.Graph (buildGraph, outgoingDeps, unDepGraph)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -826,6 +827,198 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "readFile for missing key returns Left MockKeyNotFound" $
             mockRead rev1 "missing.cabal"
                 `shouldBe` Left (MockKeyNotFound rev1 "missing.cabal")
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Graph RED tests
+    -- -----------------------------------------------------------------------
+    -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+    describe "CabalDepGraph.Graph" $ do
+        -- Shared in-memory PackageInfo helpers (no file I/O required).
+        -- We build a small mono-repo: chain-a → chain-b → chain-c → chain-d
+        -- plus an external dep "base" that must NOT appear in any edge set.
+        let mkPI name deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount 0)
+
+            -- Chain topology (all four are mono-repo packages)
+            piChainA = mkPI "chain-a" ["base", "chain-b"]
+            piChainB = mkPI "chain-b" ["base", "chain-c"]
+            piChainC = mkPI "chain-c" ["base", "chain-d"]
+            piChainD = mkPI "chain-d" ["base"]
+
+            chainPackages = [piChainA, piChainB, piChainC, piChainD]
+
+            -- Star topology: leaf1/leaf2/leaf3 → center (no external deps beyond base)
+            piCenter = mkPI "star-center" ["base"]
+            piLeaf1 = mkPI "star-leaf1" ["base", "star-center"]
+            piLeaf2 = mkPI "star-leaf2" ["base", "star-center"]
+            piLeaf3 = mkPI "star-leaf3" ["base", "star-center"]
+
+            starPackages = [piCenter, piLeaf1, piLeaf2, piLeaf3]
+
+            -- Isolated topology: three packages with only external deps
+            piIso1 = mkPI "isolated-1" ["base"]
+            piIso2 = mkPI "isolated-2" ["base"]
+            piIso3 = mkPI "isolated-3" ["base"]
+
+            isolatedPackages = [piIso1, piIso2, piIso3]
+
+        -- ----------------------------------------------------------------
+        -- GRAPH_CONSTRUCTION-FR-005 / SC-011: internal edge A→B included
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
+        -- RED: buildGraph stub returns empty map → outgoingDeps returns Nothing
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011: chain-a node present in graph" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> outgoingDeps g (mkPackageName "chain-a") `shouldSatisfy` (Nothing /=)
+
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
+        -- RED: stub returns empty map → chain-b not in outgoing set
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011: chain-a outgoing includes chain-b (internal dep)" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case outgoingDeps g (mkPackageName "chain-a") of
+                        Nothing -> expectationFailure "chain-a not found in graph"
+                        Just deps ->
+                            Set.member (mkPackageName "chain-b") deps `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
+        -- RED: stub returns empty map → chain-c not in outgoing set for chain-b
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011: chain-b outgoing includes chain-c (transitive edge)" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case outgoingDeps g (mkPackageName "chain-b") of
+                        Nothing -> expectationFailure "chain-b not found in graph"
+                        Just deps ->
+                            Set.member (mkPackageName "chain-c") deps `shouldBe` True
+
+        -- ----------------------------------------------------------------
+        -- GRAPH_CONSTRUCTION-SC-012: external deps excluded from edges
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-SC-012
+        -- RED: stub returns empty map → Nothing returned (test would need
+        -- the node present first; exclusion test is meaningful once node exists)
+        it "GRAPH_CONSTRUCTION-SC-012: chain-a outgoing does NOT include external dep base" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case outgoingDeps g (mkPackageName "chain-a") of
+                        Nothing ->
+                            -- In RED the node is absent — treat as failing inclusion test
+                            expectationFailure "chain-a not found in graph (stub returns empty map)"
+                        Just deps ->
+                            Set.member (mkPackageName "base") deps `shouldBe` False
+
+        -- | GRAPH_CONSTRUCTION-SC-012
+        -- Chain-d has only external dep (base) — its adjacency set must be empty.
+        -- RED: stub returns empty map → node absent → test fails
+        it "GRAPH_CONSTRUCTION-SC-012: chain-d (leaf) outgoing is empty (no internal deps)" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case outgoingDeps g (mkPackageName "chain-d") of
+                        Nothing ->
+                            expectationFailure "chain-d not found in graph (stub returns empty map)"
+                        Just deps ->
+                            deps `shouldBe` Set.empty
+
+        -- ----------------------------------------------------------------
+        -- Isolated nodes: packages with no internal deps appear as nodes
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-FR-005: isolated packages present as nodes
+        -- RED: stub returns empty map → Nothing
+        it "GRAPH_CONSTRUCTION-FR-005: isolated-1 present as isolated node in graph" $
+            case buildGraph isolatedPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    outgoingDeps g (mkPackageName "isolated-1") `shouldBe` Just Set.empty
+
+        -- | GRAPH_CONSTRUCTION-FR-005: all three isolated packages are nodes
+        -- RED: stub returns empty map → all absent
+        it "GRAPH_CONSTRUCTION-FR-005: all isolated packages appear as nodes with empty adjacency" $
+            case buildGraph isolatedPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    outgoingDeps g (mkPackageName "isolated-1") `shouldBe` Just Set.empty
+                    outgoingDeps g (mkPackageName "isolated-2") `shouldBe` Just Set.empty
+                    outgoingDeps g (mkPackageName "isolated-3") `shouldBe` Just Set.empty
+
+        -- ----------------------------------------------------------------
+        -- Star topology correctness
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011: star leaf → center edge
+        -- RED: stub returns empty map → leaf absent
+        it "GRAPH_CONSTRUCTION-FR-005/SC-011: star-leaf1 outgoing includes star-center" $
+            case buildGraph starPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case outgoingDeps g (mkPackageName "star-leaf1") of
+                        Nothing -> expectationFailure "star-leaf1 not found in graph (stub returns empty map)"
+                        Just deps ->
+                            Set.member (mkPackageName "star-center") deps `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-SC-012: star-center has no outgoing internal edges
+        -- RED: stub returns empty map → node absent
+        it "GRAPH_CONSTRUCTION-SC-012: star-center outgoing is empty (no internal deps)" $
+            case buildGraph starPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case outgoingDeps g (mkPackageName "star-center") of
+                        Nothing ->
+                            expectationFailure "star-center not found in graph (stub returns empty map)"
+                        Just deps ->
+                            deps `shouldBe` Set.empty
+
+        -- ----------------------------------------------------------------
+        -- Graph node count invariant
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-FR-005: all input packages become nodes
+        -- RED: stub returns empty map → size 0 /= expected
+        it "GRAPH_CONSTRUCTION-FR-005: graph node count equals input package count (chain)" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    Map.size (unDepGraph g) `shouldBe` length chainPackages
+
+        -- | GRAPH_CONSTRUCTION-FR-005: graph node count for isolated topology
+        -- RED: stub returns empty map → size 0 /= 3
+        it "GRAPH_CONSTRUCTION-FR-005: graph node count equals input package count (isolated)" $
+            case buildGraph isolatedPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    Map.size (unDepGraph g) `shouldBe` length isolatedPackages
+
+        -- ----------------------------------------------------------------
+        -- Empty input
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-FR-005: empty input yields empty graph (PASSES in RED)
+        it "GRAPH_CONSTRUCTION-FR-005: buildGraph [] returns Right with empty adjacency map" $
+            case buildGraph [] of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> unDepGraph g `shouldBe` Map.empty
+
+        -- ----------------------------------------------------------------
+        -- outgoingDeps returns Nothing for unknown package
+        -- ----------------------------------------------------------------
+
+        -- | GRAPH_CONSTRUCTION-FR-005: unknown package returns Nothing (PASSES in RED)
+        it "GRAPH_CONSTRUCTION-FR-005: outgoingDeps returns Nothing for package not in graph" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    outgoingDeps g (mkPackageName "unknown-pkg") `shouldBe` Nothing
 
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via
