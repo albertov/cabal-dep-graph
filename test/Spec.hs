@@ -16,7 +16,12 @@ import CabalDepGraph.Output.Json (
     renderWhyDependsResult,
  )
 import CabalDepGraph.Output.Html (
+    renderBlastRadiusHtml,
+    renderDepthHtml,
+    renderGraphBuildHtml,
+    renderHubScoreHtml,
     renderRippleReportHtml,
+    renderWhyDependsHtml,
  )
 import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
 import CabalDepGraph.Output.Terminal (
@@ -3256,6 +3261,354 @@ spec = describe "CabalDepGraph scaffold" $ do
             it "OUTPUT_MODES-SC-017: same fixture rendered twice gives byte-identical Text" $
                 renderRippleReportHtml detFixture
                     `shouldBe` renderRippleReportHtml detFixture
+
+        -- ----------------------------------------------------------------
+        -- D) Semantic table coherence — structure and fixture data in HTML
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-005 / OUTPUT_MODES-SC-017: table elements present in order
+        -- Fixture: 2-row ripple report with recognisable package names "alpha" and "beta".
+        -- Expected: <table, <thead, <tbody, <th scope="col", and at least one <td>
+        -- containing fixture package names must all appear.
+        -- STUB: renderRippleReportHtml _ = "" → all assertions FAIL (RED).
+        describe "OUTPUT_MODES-FR-005: semantic table coherence for ripple report HTML" $ do
+            let cohRow1 =
+                    RippleReportRow
+                        { rrName = mkPackageName "alpha"
+                        , rrRippleScore = mkRippleScore 10
+                        , rrBlastRadius = 3
+                        , rrModules = mkModuleCount 5
+                        , rrFanIn = 2
+                        , rrFanOut = 1
+                        }
+                cohRow2 =
+                    RippleReportRow
+                        { rrName = mkPackageName "beta"
+                        , rrRippleScore = mkRippleScore 4
+                        , rrBlastRadius = 1
+                        , rrModules = mkModuleCount 2
+                        , rrFanIn = 0
+                        , rrFanOut = 2
+                        }
+                cohSummary =
+                    ReportSummary
+                        { rsTotalPackages = 2
+                        , rsTotalEdges = 1
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 14
+                        }
+                cohFixture = mkRippleReportResult cohSummary [cohRow1, cohRow2]
+                cohHtml = renderRippleReportHtml cohFixture
+
+            -- | OUTPUT_MODES-FR-005: HTML contains <table element
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<table'" $
+                T.isInfixOf "<table" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005: HTML contains <thead element
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<thead'" $
+                T.isInfixOf "<thead" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005: HTML contains <tbody element
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<tbody'" $
+                T.isInfixOf "<tbody" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005: column headers carry scope="col"
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<th scope=\"col\"'" $
+                T.isInfixOf "<th scope=\"col\"" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005 / FR-004: at least one <td> element present
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005/table-coherence: HTML contains at least one '<td'" $
+                T.isInfixOf "<td" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: fixture package name "alpha" appears in <td>
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004/table-coherence: HTML contains fixture package name 'alpha'" $
+                T.isInfixOf "alpha" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: fixture package name "beta" appears in <td>
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004/table-coherence: HTML contains fixture package name 'beta'" $
+                T.isInfixOf "beta" cohHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005: table-coherence order: <thead> appears before <tbody>
+            -- STUB: returns "" → both s1 and s2 are "" (not found) → s1 is empty → returns False → FAILS (RED).
+            it "OUTPUT_MODES-FR-005/table-coherence: '<thead' appears before '<tbody' in HTML" $
+                let (pre1, s1) = T.breakOn "<thead" cohHtml
+                    (pre2, _s2) = T.breakOn "<tbody" cohHtml
+                    result
+                        | T.null s1 = False -- <thead absent
+                        | otherwise = T.length pre1 < T.length pre2
+                 in result `shouldBe` True
+
+        -- ----------------------------------------------------------------
+        -- E) EDGE-001: HTML path isolation — no ANSI escape codes
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-EDGE-001: HTML render output must not contain ANSI escape sequences.
+        -- Verifies that the HTML renderer does not accidentally inherit terminal color logic.
+        -- STUB: renderRippleReportHtml _ = "" → "" contains no "\ESC[" → PASSES accidentally.
+        -- The positive FR-004 breadth tests (section F) force RED failure; this test is
+        -- strengthened by also asserting non-empty output to remove the accidental-pass path.
+        -- STUB: "" is empty → `not (T.null ...)` FAILS → forces RED.
+        describe "OUTPUT_MODES-EDGE-001: HTML render output contains no ANSI escape codes" $ do
+            let ansiRow =
+                    RippleReportRow
+                        { rrName = mkPackageName "core-lib"
+                        , rrRippleScore = mkRippleScore 7
+                        , rrBlastRadius = 2
+                        , rrModules = mkModuleCount 3
+                        , rrFanIn = 1
+                        , rrFanOut = 2
+                        }
+                ansiSummary =
+                    ReportSummary
+                        { rsTotalPackages = 1
+                        , rsTotalEdges = 2
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 7
+                        }
+                ansiFixture = mkRippleReportResult ansiSummary [ansiRow]
+                ansiHtml = renderRippleReportHtml ansiFixture
+
+            -- | OUTPUT_MODES-EDGE-001: no ANSI escape prefix in HTML output
+            -- STUB: "" has no "\ESC[" → passes accidentally, but next test catches it.
+            it "OUTPUT_MODES-EDGE-001: renderRippleReportHtml does not contain ANSI escape prefix '\\ESC['" $
+                T.isInfixOf "\ESC[" ansiHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-EDGE-001 + FR-004: HTML output must be non-empty
+            -- (anchors the ANSI-free check so it cannot pass vacuously on stub "").
+            -- STUB: returns "" → T.null "" = True → `not True` = False → FAILS (RED).
+            it "OUTPUT_MODES-EDGE-001+FR-004: renderRippleReportHtml output is non-empty (stub fails here)" $
+                T.null ansiHtml `shouldBe` False
+
+        -- ----------------------------------------------------------------
+        -- F) FR-004 breadth — all six HTML renderers produce non-empty output
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-004: every HTML renderer must produce non-empty HTML-ish output
+        -- on a well-formed fixture.  Stubs return "" → T.null = True → FAIL (RED).
+        describe "OUTPUT_MODES-FR-004: breadth — all HTML renderers non-empty on fixtures" $ do
+            -- Shared small fixtures for each renderer
+            let br004Fixture =
+                    mkBlastRadiusResult
+                        (mkPackageName "core")
+                        (Set.fromList [mkPackageName "alpha", mkPackageName "beta"])
+
+                wd004Fixture =
+                    mkWhyDependsResult
+                        (mkPackageName "src-pkg")
+                        (mkPackageName "tgt-pkg")
+                        [[mkPackageName "src-pkg", mkPackageName "mid", mkPackageName "tgt-pkg"]]
+                        False
+
+                depth004Fixture =
+                    mkDepthResult
+                        [mkPackageName "a", mkPackageName "b", mkPackageName "c"]
+
+                hub004Fixture =
+                    mkHubScoreResult (mkPackageName "hub") 3 4
+
+                graphBuild004Fixture =
+                    let pkgAlpha =
+                            mkPackageInfo
+                                (mkPackageName "alpha")
+                                "alpha.cabal"
+                                (Set.singleton (mkPackageName "beta"))
+                                (mkModuleCount 2)
+                        pkgBeta =
+                            mkPackageInfo
+                                (mkPackageName "beta")
+                                "beta.cabal"
+                                Set.empty
+                                (mkModuleCount 1)
+                     in case buildGraph [pkgAlpha, pkgBeta] of
+                            Left err -> error $ "test fixture buildGraph failed: " <> show err
+                            Right g ->
+                                GraphBuildResult
+                                    { gbrGraph = g
+                                    , gbrCabalPaths = ["alpha.cabal", "beta.cabal"]
+                                    , gbrParseReport = ParseClean
+                                    }
+
+                ripple004Row =
+                    RippleReportRow
+                        { rrName = mkPackageName "alpha"
+                        , rrRippleScore = mkRippleScore 9
+                        , rrBlastRadius = 3
+                        , rrModules = mkModuleCount 5
+                        , rrFanIn = 2
+                        , rrFanOut = 1
+                        }
+                ripple004Summary =
+                    ReportSummary
+                        { rsTotalPackages = 1
+                        , rsTotalEdges = 3
+                        , rsGraphDepth = 2
+                        , rsTotalRipple = mkRippleScore 9
+                        }
+                ripple004Fixture = mkRippleReportResult ripple004Summary [ripple004Row]
+
+            -- | OUTPUT_MODES-FR-004: renderBlastRadiusHtml non-empty on fixture
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderBlastRadiusHtml produces non-empty output" $
+                T.null (renderBlastRadiusHtml br004Fixture) `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: renderBlastRadiusHtml contains fixture package name
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderBlastRadiusHtml output contains queried package 'core'" $
+                T.isInfixOf "core" (renderBlastRadiusHtml br004Fixture) `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: renderWhyDependsHtml non-empty on fixture
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderWhyDependsHtml produces non-empty output" $
+                T.null (renderWhyDependsHtml wd004Fixture) `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: renderWhyDependsHtml contains source package name
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderWhyDependsHtml output contains source package 'src-pkg'" $
+                T.isInfixOf "src-pkg" (renderWhyDependsHtml wd004Fixture) `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: renderDepthHtml non-empty on fixture
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderDepthHtml produces non-empty output" $
+                T.null (renderDepthHtml depth004Fixture) `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: renderDepthHtml contains depth value
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderDepthHtml output contains depth value '2' (path a->b->c)" $
+                T.isInfixOf "2" (renderDepthHtml depth004Fixture) `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: renderHubScoreHtml non-empty on fixture
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderHubScoreHtml produces non-empty output" $
+                T.null (renderHubScoreHtml hub004Fixture) `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: renderHubScoreHtml contains hub package name
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderHubScoreHtml output contains package name 'hub'" $
+                T.isInfixOf "hub" (renderHubScoreHtml hub004Fixture) `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: renderGraphBuildHtml non-empty on fixture
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderGraphBuildHtml produces non-empty output" $
+                T.null (renderGraphBuildHtml graphBuild004Fixture) `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: renderGraphBuildHtml contains a package name from graph
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderGraphBuildHtml output contains package name 'alpha'" $
+                T.isInfixOf "alpha" (renderGraphBuildHtml graphBuild004Fixture) `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: renderRippleReportHtml non-empty (redundant anchor for breadth)
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: renderRippleReportHtml produces non-empty output (breadth anchor)" $
+                T.null (renderRippleReportHtml ripple004Fixture) `shouldBe` False
+
+        -- ----------------------------------------------------------------
+        -- G) FR-004 single-file self-contained — no external resource refs
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-004: self-contained HTML must not reference external resources.
+        -- No http://, https://, <link rel=, or <script src= allowed.
+        -- STUB: returns "" → T.null = True → non-empty anchor FAILS (RED).
+        describe "OUTPUT_MODES-FR-004: single-file self-contained — no external resource refs" $ do
+            let selfRow =
+                    RippleReportRow
+                        { rrName = mkPackageName "self-pkg"
+                        , rrRippleScore = mkRippleScore 5
+                        , rrBlastRadius = 1
+                        , rrModules = mkModuleCount 2
+                        , rrFanIn = 1
+                        , rrFanOut = 1
+                        }
+                selfSummary =
+                    ReportSummary
+                        { rsTotalPackages = 1
+                        , rsTotalEdges = 1
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 5
+                        }
+                selfFixture = mkRippleReportResult selfSummary [selfRow]
+                selfHtml = renderRippleReportHtml selfFixture
+
+            -- | OUTPUT_MODES-FR-004: output must be non-empty (prevents vacuous pass on stub)
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004/self-contained: output is non-empty" $
+                T.null selfHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: no http:// external resource URL
+            -- STUB: returns "" → "" has no "http://" → PASSES accidentally;
+            -- non-empty anchor above forces RED failure on stub.
+            it "OUTPUT_MODES-FR-004/self-contained: no 'http://' external URL in output" $
+                T.isInfixOf "http://" selfHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: no https:// external resource URL
+            -- STUB: "" has no "https://" → PASSES accidentally (see non-empty anchor).
+            it "OUTPUT_MODES-FR-004/self-contained: no 'https://' external URL in output" $
+                T.isInfixOf "https://" selfHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: no <link rel= external stylesheet
+            -- STUB: "" has no "<link rel=" → PASSES accidentally (see non-empty anchor).
+            it "OUTPUT_MODES-FR-004/self-contained: no '<link rel=' external stylesheet in output" $
+                T.isInfixOf "<link rel=" selfHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: no <script src= external script
+            -- STUB: "" has no "<script src=" → PASSES accidentally (see non-empty anchor).
+            it "OUTPUT_MODES-FR-004/self-contained: no '<script src=' external script in output" $
+                T.isInfixOf "<script src=" selfHtml `shouldBe` False
+
+        -- ----------------------------------------------------------------
+        -- H) Stronger determinism — multi-row fixture rendered twice identical
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-SC-017: multi-row ripple report rendered twice must be byte-identical.
+        -- Strengthens the single-row determinism anchor already present in section C.
+        -- STUB: renderRippleReportHtml _ = "" → both calls return "" → "" == "" → PASSES.
+        -- The non-empty anchor below forces RED failure on stub.
+        describe "OUTPUT_MODES-SC-017: multi-row ripple HTML is deterministic (byte-identical)" $ do
+            let detRow1 =
+                    RippleReportRow
+                        { rrName = mkPackageName "alpha"
+                        , rrRippleScore = mkRippleScore 10
+                        , rrBlastRadius = 3
+                        , rrModules = mkModuleCount 5
+                        , rrFanIn = 2
+                        , rrFanOut = 1
+                        }
+                detRow2 =
+                    RippleReportRow
+                        { rrName = mkPackageName "beta"
+                        , rrRippleScore = mkRippleScore 4
+                        , rrBlastRadius = 1
+                        , rrModules = mkModuleCount 2
+                        , rrFanIn = 0
+                        , rrFanOut = 2
+                        }
+                detMultiSummary =
+                    ReportSummary
+                        { rsTotalPackages = 2
+                        , rsTotalEdges = 1
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 14
+                        }
+                detMultiFixture = mkRippleReportResult detMultiSummary [detRow1, detRow2]
+
+            -- | OUTPUT_MODES-SC-017: multi-row renders are byte-identical
+            -- STUB: both return "" → "" == "" → PASSES accidentally.
+            -- The non-empty anchor below is what causes RED failure on stub.
+            it "OUTPUT_MODES-SC-017: multi-row ripple rendered twice gives byte-identical Text" $
+                renderRippleReportHtml detMultiFixture
+                    `shouldBe` renderRippleReportHtml detMultiFixture
+
+            -- | OUTPUT_MODES-SC-017 + FR-004: multi-row output must be non-empty
+            -- (forces RED failure on stub where both renders return "").
+            -- STUB: returns "" → T.null "" = True → FAILS (RED).
+            it "OUTPUT_MODES-SC-017+FR-004: multi-row renderRippleReportHtml is non-empty (stub fails)" $
+                T.null (renderRippleReportHtml detMultiFixture) `shouldBe` False
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
 it contains.  Builds a DAG by only allowing edges from pkg_i to pkg_j where
