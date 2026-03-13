@@ -574,80 +574,107 @@ spec = describe "CabalDepGraph scaffold" $ do
             rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
             T.null (unRev rev) `shouldBe` False
 
-    -- | cabal-graph-9mb.12.1: map-backed mock GitOps (RED refined)
+    -- | cabal-graph-9mb.12.1: map-backed mock GitOps (RED refined — final)
     describe "CabalDepGraph.Git.Mock" $ do
         let rev1 = mkRev "rev1"
             rev2 = mkRev "rev2"
+            -- True .cabal files (must appear in listFiles output).
             path1 = "pkg/foo.cabal"
             path2 = "pkg/bar.cabal"
+            pathReal = "pkg/real.cabal"
             -- Same path, DIFFERENT bytes across revisions — adversarial refinement.
             bytes1rev1 = BC8.pack "cabal-version: 3.0\nname: foo\nversion: 0.1.0.0\n"
             bytes1rev2 = BC8.pack "cabal-version: 3.0\nname: foo\nversion: 0.2.0.0\n"
             bytes2 = BC8.pack "cabal-version: 3.0\nname: bar\n"
-            -- Non-cabal file — must NOT appear in listFiles output.
+            bytesReal = BC8.pack "cabal-version: 3.0\nname: real\n"
+            -- Non-.cabal files — must NOT appear in listFiles output.
+            -- Suffix edge cases: wrong extension, cabal as non-final suffix.
             pathReadme = "pkg/README.md"
+            pathFakeMd = "pkg/fake.cabal.md"   -- ends in .md, NOT .cabal
+            pathCabalTxt = "pkg/cabal.txt"     -- ends in .txt, NOT .cabal
             bytesReadme = BC8.pack "# foo\nA package.\n"
+            bytesFakeMd = BC8.pack "not a cabal file\n"
+            bytesCabalTxt = BC8.pack "also not a cabal file\n"
             store =
                 Map.fromList
                     [ ((rev1, path1), bytes1rev1)
                     , ((rev1, path2), bytes2)
+                    , ((rev1, pathReal), bytesReal)
                     , ((rev1, pathReadme), bytesReadme)
+                    , ((rev1, pathFakeMd), bytesFakeMd)
+                    , ((rev1, pathCabalTxt), bytesCabalTxt)
                     , ((rev2, path1), bytes1rev2)
                     ]
             ops = mockGitOps store
             mockList = listFiles ops
             mockRead = readFile ops
+            -- Order-neutral helper: compare as sets.
+            asSet = fmap Set.fromList
 
-        -- Test 1: listFiles returns ONLY .cabal files for rev1 (excludes README.md).
-        -- RED: stub returns [] and does not filter by extension, so this will fail.
-        it "listFiles returns only .cabal files for rev1 (excludes non-cabal paths)" $
-            mockList rev1
-                `shouldBe` Right [path1, path2]
+        -- Test 1: listFiles returns ONLY true .cabal files for rev1 (order-neutral).
+        -- Excludes README.md, fake.cabal.md (.md suffix), cabal.txt (.txt suffix).
+        -- RED: stub returns [] and ignores extension filtering, so this will fail.
+        it "listFiles returns only .cabal files for rev1, order-neutral (excludes non-.cabal suffixes)" $
+            asSet (mockList rev1)
+                `shouldBe` Right (Set.fromList [path1, path2, pathReal])
 
-        -- Test 2: listFiles for rev2 returns exactly one .cabal file.
+        -- Test 2: listFiles for rev2 returns exactly one .cabal file (order-neutral).
         -- RED: stub always returns [], so this will fail.
-        it "listFiles returns one .cabal file for rev2 (one entry)" $
-            mockList rev2
-                `shouldBe` Right [path1]
+        it "listFiles returns one .cabal file for rev2, order-neutral" $
+            asSet (mockList rev2)
+                `shouldBe` Right (Set.fromList [path1])
 
-        -- Test 3: listFiles for rev with no entries returns Right [].
-        -- RED: stub always returns [] so this test PASSES (acceptable in RED
-        -- as long as at least the other tests fail).
-        it "listFiles for unknown rev returns Right []" $
-            mockList (mkRev "unknown")
-                `shouldBe` Right []
+        -- Test 3: listFiles for rev with no entries returns Right (empty set).
+        -- RED: stub always returns [] so asSet gives Right Set.empty — PASSES in RED
+        -- (acceptable: other tests fail; this one is a boundary check).
+        it "listFiles for unknown rev returns Right empty set" $
+            asSet (mockList (mkRev "unknown"))
+                `shouldBe` Right Set.empty
 
-        -- Test 4: readFile returns rev1-specific bytes for (rev1, path1).
+        -- Test 4: fake.cabal.md must NOT appear in listFiles for rev1.
+        -- RED: stub returns [] so fake.cabal.md is absent — but only for the wrong reason;
+        -- the positive-inclusion tests (Test 1) enforce correct behaviour.
+        it "listFiles excludes fake.cabal.md (wrong suffix — .md not .cabal)" $
+            fmap (elem pathFakeMd) (mockList rev1)
+                `shouldBe` Right False
+
+        -- Test 5: cabal.txt must NOT appear in listFiles for rev1.
+        it "listFiles excludes cabal.txt (wrong suffix — .txt not .cabal)" $
+            fmap (elem pathCabalTxt) (mockList rev1)
+                `shouldBe` Right False
+
+        -- Test 6: readFile returns rev1-specific bytes for (rev1, path1).
         -- RED: stub returns mempty instead of bytes1rev1, so this will fail.
         it "readFile returns rev1-specific bytes for (rev1, path1)" $
             mockRead rev1 path1
                 `shouldBe` Right bytes1rev1
 
-        -- Test 5: readFile returns DIFFERENT bytes for (rev2, path1) — rev-sensitive lookup.
+        -- Test 7: readFile returns DIFFERENT bytes for (rev2, path1) — rev-sensitive lookup.
         -- RED: stub returns mempty instead of bytes1rev2, so this will fail.
-        it "readFile returns rev2-specific bytes for (rev2, path1) — different from rev1" $
+        it "readFile returns rev2-specific bytes for (rev2, path1)" $
             mockRead rev2 path1
                 `shouldBe` Right bytes1rev2
 
-        -- Test 6: fixture sanity — the two rev payloads for path1 must be distinct.
-        -- This is a pure assertion on the test data, always PASSES.
-        it "fixture sanity: rev1 and rev2 bytes for path1 are distinct" $
-            bytes1rev1 `shouldNotBe` bytes1rev2
-
-        -- Test 7: readFile returns exact bytes for a second .cabal entry.
+        -- Test 8: readFile returns exact bytes for a second .cabal entry.
         -- RED: stub returns mempty instead of bytes2, so this will fail.
         it "readFile returns exact bytes for existing (rev1, path2)" $
             mockRead rev1 path2
                 `shouldBe` Right bytes2
 
-        -- Test 8: readFile for the non-cabal path returns its bytes (store has it).
+        -- Test 9: readFile returns bytes for real.cabal (suffix edge-case fixture).
+        -- RED: stub returns mempty instead of bytesReal, so this will fail.
+        it "readFile returns exact bytes for (rev1, real.cabal)" $
+            mockRead rev1 pathReal
+                `shouldBe` Right bytesReal
+
+        -- Test 10: readFile for the non-cabal path returns its bytes (store has it).
         -- RED: stub returns mempty instead of bytesReadme, so this will fail.
         it "readFile returns bytes for non-cabal path (rev1, README.md)" $
             mockRead rev1 pathReadme
                 `shouldBe` Right bytesReadme
 
-        -- Test 9: missing key returns Left with MockKeyNotFound constructor.
-        -- Correct in stub — this is expected to PASS even in RED phase.
+        -- Test 11: missing key returns Left with MockKeyNotFound constructor.
+        -- Correct in stub — expected to PASS even in RED phase.
         it "readFile for missing key returns Left MockKeyNotFound" $
             mockRead rev1 "missing.cabal"
                 `shouldBe` Left (MockKeyNotFound rev1 "missing.cabal")
