@@ -1180,6 +1180,41 @@ spec = describe "CabalDepGraph scaffold" $ do
                     expectationFailure $
                         "expected CabalParseError but got: " <> show other
 
+        -- \| GRAPH_CONSTRUCTION-FR-002 adversarial (all discovered files read):
+        -- A store for one rev contains two valid .cabal files and one malformed one.
+        -- buildGraphAtRev MUST return Left (CabalParseError malformedPath nonEmptyMessage).
+        --
+        -- Rationale: the pipeline can only fail this way if it actually reads
+        -- and attempts to parse every discovered file, not just the first or a subset.
+        --
+        -- RED: stub always returns Right (empty graph) and never reads any file,
+        -- so Left is never produced.
+        it "GRAPH_CONSTRUCTION-FR-002 adversarial: pipeline reads all discovered files (malformed file yields CabalParseError)" $ do
+            chainABytes <- BS.readFile "test/fixtures/chain/a.cabal"
+            chainBBytes <- BS.readFile "test/fixtures/chain/b.cabal"
+            let rev           = mkRev "HEAD"
+                cabalPathA    = "chain-a/chain-a.cabal"
+                cabalPathB    = "chain-b/chain-b.cabal"
+                malformedPath = "bad/bad.cabal"
+                malformedBytes = BC8.pack "not a valid cabal file @@@@"
+                store =
+                    Map.fromList
+                        [ ((rev, cabalPathA),    chainABytes)
+                        , ((rev, cabalPathB),    chainBBytes)
+                        , ((rev, malformedPath), malformedBytes)
+                        ]
+                ops = mockGitOps store
+            case buildGraphAtRev ops rev of
+                Right _ ->
+                    expectationFailure
+                        "expected Left (CabalParseError ...) but got Right — pipeline must read all discovered files"
+                Left (CabalParseError path msg) -> do
+                    path `shouldBe` malformedPath
+                    T.null msg `shouldBe` False
+                Left other ->
+                    expectationFailure $
+                        "expected CabalParseError but got: " <> show other
+
         -- \| GRAPH_CONSTRUCTION-SC-005:
         -- Same path with different bytes at rev1 vs rev2 produces different graphs.
         -- At rev1: chain-a depends on chain-b (edge exists).
