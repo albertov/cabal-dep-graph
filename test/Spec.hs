@@ -3,6 +3,7 @@ module Main (main) where
 import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
+import CabalDepGraph.Cli (CliOptions (..), parseCliArgs)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
@@ -3609,6 +3610,91 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- STUB: returns "" → T.null "" = True → FAILS (RED).
             it "OUTPUT_MODES-SC-017+FR-004: multi-row renderRippleReportHtml is non-empty (stub fails)" $
                 T.null (renderRippleReportHtml detMultiFixture) `shouldBe` False
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Cli RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Cli" $ do
+        -- | DELTA_MODE-SC-001: blast-radius command accepts --delta flag
+        -- STUB: parseCliArgs always returns Left (GitError "TODO") → isRight fails.
+        it "DELTA_MODE-SC-001: blast-radius core-types --delta parses successfully" $
+            parseCliArgs ["blast-radius", "core-types", "--delta"]
+                `shouldSatisfy` isRight
+
+        -- | DELTA_MODE-SC-002: ripple-report command accepts --delta flag
+        -- STUB: parseCliArgs always returns Left → isRight fails.
+        it "DELTA_MODE-SC-002: ripple-report --delta parses successfully" $
+            parseCliArgs ["ripple-report", "--delta"]
+                `shouldSatisfy` isRight
+
+        -- | DELTA_MODE-SC-003: bare --delta parses as DefaultDelta form
+        -- STUB: parseCliArgs always returns Left → both isRight and value check fail.
+        it "DELTA_MODE-SC-003: bare --delta parses as DefaultDelta" $ do
+            let result = parseCliArgs ["ripple-report", "--delta"]
+            result `shouldSatisfy` isRight
+            case result of
+                Right opts -> cliDelta opts `shouldBe` Just DefaultDelta
+                Left _ -> expectationFailure "expected Right"
+
+        -- | DELTA_MODE-SC-004: --delta=v1.0 parses as ExplicitBase form
+        -- STUB: parseCliArgs always returns Left → fails.
+        it "DELTA_MODE-SC-004: --delta=v1.0 parses as ExplicitBase (mkRev \"v1.0\")" $ do
+            let result = parseCliArgs ["ripple-report", "--delta=v1.0"]
+            result `shouldSatisfy` isRight
+            case result of
+                Right opts -> cliDelta opts `shouldBe` Just (ExplicitBase (mkRev "v1.0"))
+                Left _ -> expectationFailure "expected Right"
+
+        -- | DELTA_MODE-SC-005: --delta=v1.0..v2.0 parses as ExplicitRange form
+        -- STUB: parseCliArgs always returns Left → fails.
+        it "DELTA_MODE-SC-005: --delta=v1.0..v2.0 parses as ExplicitRange" $ do
+            let result = parseCliArgs ["ripple-report", "--delta=v1.0..v2.0"]
+            result `shouldSatisfy` isRight
+            case result of
+                Right opts ->
+                    cliDelta opts
+                        `shouldBe` Just (ExplicitRange (mkRev "v1.0") (mkRev "v2.0"))
+                Left _ -> expectationFailure "expected Right"
+
+        -- | DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange form
+        -- STUB: parseCliArgs always returns Left → fails.
+        it "DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange" $ do
+            let result = parseCliArgs ["ripple-report", "--delta=main~30..main"]
+            result `shouldSatisfy` isRight
+            case result of
+                Right opts ->
+                    cliDelta opts
+                        `shouldBe` Just (ExplicitRange (mkRev "main~30") (mkRev "main"))
+                Left _ -> expectationFailure "expected Right"
+
+        -- | OUTPUT_MODES-SC-016: --json and --html together are invalid
+        -- STUB: parseCliArgs always returns Left; but we need isLeft for this test.
+        -- The stub returns Left for the wrong reason (GitError "TODO") not
+        -- MutuallyExclusiveFlags — so we check the error constructor.
+        -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → assertion fails.
+        it "OUTPUT_MODES-SC-016: --json and --html together are rejected as mutually exclusive" $ do
+            let result = parseCliArgs ["ripple-report", "--json", "--html"]
+            case result of
+                Left (MutuallyExclusiveFlags _ _) -> pure () -- correct error
+                Left other ->
+                    expectationFailure $
+                        "expected MutuallyExclusiveFlags but got: " <> show other
+                Right _ ->
+                    expectationFailure "expected Left MutuallyExclusiveFlags but got Right"
+
+        -- | EVOLUTION_MODE-SC-010: --evolution=... and --delta together are invalid
+        -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → assertion fails.
+        it "EVOLUTION_MODE-SC-010: --evolution and --delta together are rejected as mutually exclusive" $ do
+            let result =
+                    parseCliArgs
+                        ["ripple-report", "--delta", "--evolution=v1.0..v2.0"]
+            case result of
+                Left (MutuallyExclusiveFlags _ _) -> pure () -- correct error
+                Left other ->
+                    expectationFailure $
+                        "expected MutuallyExclusiveFlags but got: " <> show other
+                Right _ ->
+                    expectationFailure "expected Left MutuallyExclusiveFlags but got Right"
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
 it contains.  Builds a DAG by only allowing edges from pkg_i to pkg_j where

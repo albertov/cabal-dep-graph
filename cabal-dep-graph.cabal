@@ -23,6 +23,7 @@ library
     CabalDepGraph
     CabalDepGraph.Build
     CabalDepGraph.CabalParser
+    CabalDepGraph.Cli
     CabalDepGraph.Git
     CabalDepGraph.Graph
     CabalDepGraph.Output.Html
