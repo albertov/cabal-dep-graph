@@ -1,46 +1,46 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
-import CabalDepGraph.Output.Types
-    ( ColorMode (..)
-    , OutputFormat (..)
-    )
-import CabalDepGraph.Score.Types
-    ( BlastRadiusResult (..)
-    , DepWeightResult (..)
-    , DepthResult (..)
-    , HubScoreResult (..)
-    , RippleReportResult (..)
-    , RippleReportRow (..)
-    , RippleScoreResult (..)
-    , ReportSummary (..)
-    , WhyDependsResult (..)
-    , mkBlastRadiusResult
-    , mkDepWeightResult
-    , mkDepthResult
-    , mkHubScoreResult
-    , mkRippleReportResult
-    , mkRippleScore
-    , mkRippleScoreResult
-    , mkWhyDependsResult
-    , unRippleScore
-    )
-import CabalDepGraph.Types
-    ( AppError (..)
-    , Delta (..)
-    , DeltaAnnotation (..)
-    , DeltaRange (..)
-    , EvolutionPoint (..)
-    , mkCommitSHA
-    , mkModuleCount
-    , mkPackageName
-    , mkRev
-    , unModuleCount
-    )
+import CabalDepGraph.Output.Types (
+    ColorMode (..),
+    OutputFormat (..),
+ )
+import CabalDepGraph.Score.Types (
+    BlastRadiusResult (..),
+    DepWeightResult (..),
+    DepthResult (..),
+    HubScoreResult (..),
+    ReportSummary (..),
+    RippleReportResult (..),
+    RippleReportRow (..),
+    RippleScoreResult (..),
+    WhyDependsResult (..),
+    mkBlastRadiusResult,
+    mkDepWeightResult,
+    mkDepthResult,
+    mkHubScoreResult,
+    mkRippleReportResult,
+    mkRippleScore,
+    mkRippleScoreResult,
+    mkWhyDependsResult,
+    unRippleScore,
+ )
+import CabalDepGraph.Types (
+    AppError (..),
+    Delta (..),
+    DeltaAnnotation (..),
+    DeltaRange (..),
+    EvolutionPoint (..),
+    mkCommitSHA,
+    mkModuleCount,
+    mkPackageName,
+    mkRev,
+    unModuleCount,
+ )
 import Control.Monad (forM_)
 import Data.Either (isLeft, isRight)
-import qualified Data.Set as Set
-import qualified Data.Text as T
+import Data.Set qualified as Set
+import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
 import System.Directory (doesDirectoryExist, doesFileExist)
@@ -51,15 +51,15 @@ main = hspec spec
 
 spec :: Spec
 spec = describe "CabalDepGraph scaffold" $ do
-    -- | GRAPH_CONSTRUCTION-NFR-002: "The system SHALL include criterion benchmarks..."
-    -- | tasks.md 1.1: scaffold library+exe+test+bench
+    -- \| GRAPH_CONSTRUCTION-NFR-002: "The system SHALL include criterion benchmarks..."
+    -- \| tasks.md 1.1: scaffold library+exe+test+bench
     it "scaffold is ready" $
         scaffoldReady `shouldBe` True
 
-    -- | GRAPH_CONSTRUCTION-SC-006: well-formed cabal files parse
-    -- | GRAPH_CONSTRUCTION-SC-008/009/010: conditional + test-suite deps
-    -- | GRAPH_CONSTRUCTION-SC-011/012: internal + external deps
-    -- | GRAPH_CONSTRUCTION-SC-013/014: module declarations (zero and non-zero)
+    -- \| GRAPH_CONSTRUCTION-SC-006: well-formed cabal files parse
+    -- \| GRAPH_CONSTRUCTION-SC-008/009/010: conditional + test-suite deps
+    -- \| GRAPH_CONSTRUCTION-SC-011/012: internal + external deps
+    -- \| GRAPH_CONSTRUCTION-SC-013/014: module declarations (zero and non-zero)
     describe "test fixtures" $ do
         -- fixture directories must exist
         forM_ ["chain", "star", "diamond", "isolated", "empty"] $ \dir ->
@@ -187,7 +187,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 let f = (+ 10) :: Int -> Int
                     g = (* 2) :: Int -> Int
                     x = Delta (3 :: Int) 7
-                in  fmap (g . f) x `shouldBe` (fmap g . fmap f) x
+                 in fmap (g . f) x `shouldBe` (fmap g . fmap f) x
 
         describe "EvolutionPoint" $ do
             it "identity: fmap id x == x" $
@@ -195,15 +195,14 @@ spec = describe "CabalDepGraph scaffold" $ do
             it "composition: fmap (g . f) x == (fmap g . fmap f) x" $
                 let f = (+ 10) :: Int -> Int
                     g = (* 2) :: Int -> Int
-                in  fmap (g . f) sampleEP `shouldBe` (fmap g . fmap f) sampleEP
+                 in fmap (g . f) sampleEP `shouldBe` (fmap g . fmap f) sampleEP
 
-    -- | BLAST_RADIUS-FR-002, DEP_WEIGHT-FR-002, DEPTH-FR-001, HUB_SCORE-FR-002
-    -- | RIPPLE_SCORE-FR-002, RIPPLE_REPORT-FR-001, RIPPLE_REPORT-FR-002, WHY_DEPENDS-FR-001
+    -- \| BLAST_RADIUS-FR-002, DEP_WEIGHT-FR-002, DEPTH-FR-001, HUB_SCORE-FR-002
+    -- \| RIPPLE_SCORE-FR-002, RIPPLE_REPORT-FR-001, RIPPLE_REPORT-FR-002, WHY_DEPENDS-FR-001
     describe "CabalDepGraph.Score.Types" $ do
-
         -- Test 1: mkRippleScore clamps negatives to 0
         describe "mkRippleScore" $ do
-            -- | RIPPLE_SCORE-FR-002: non-negative conceptual constraint
+            -- \| RIPPLE_SCORE-FR-002: non-negative conceptual constraint
             it "clamps negative values to 0" $
                 unRippleScore (mkRippleScore (-42)) `shouldBe` 0
 
@@ -212,205 +211,230 @@ spec = describe "CabalDepGraph scaffold" $ do
 
         -- Test 2: mkBlastRadiusResult sets brCount == Set.size brPackages
         describe "mkBlastRadiusResult" $ do
-            -- | BLAST_RADIUS-FR-002: count of affected packages
+            -- \| BLAST_RADIUS-FR-002: count of affected packages
             it "derives brCount from Set.size of brPackages" $
-                let pkg    = mkPackageName "alpha"
-                    pkgs   = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
+                let pkg = mkPackageName "alpha"
+                    pkgs = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
                     result = mkBlastRadiusResult pkg pkgs
-                in  brCount result `shouldBe` Set.size pkgs
+                 in brCount result `shouldBe` Set.size pkgs
 
             it "handles empty package set with count 0" $
-                let pkg    = mkPackageName "solo"
+                let pkg = mkPackageName "solo"
                     result = mkBlastRadiusResult pkg Set.empty
-                in  brCount result `shouldBe` 0
+                 in brCount result `shouldBe` 0
 
-            -- | BLAST_RADIUS-FR-002: brPackages set is preserved exactly, not only derived count
+            -- \| BLAST_RADIUS-FR-002: brPackages set is preserved exactly, not only derived count
             it "preserves brPackages set exactly" $
-                let pkg    = mkPackageName "alpha"
-                    pkgs   = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
+                let pkg = mkPackageName "alpha"
+                    pkgs = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
                     result = mkBlastRadiusResult pkg pkgs
-                in  brPackages result `shouldBe` pkgs
+                 in brPackages result `shouldBe` pkgs
 
         -- Test 3: mkDepWeightResult derives total and count from breakdown
         describe "mkDepWeightResult" $ do
-            -- | DEP_WEIGHT-FR-002: total dep-weight and transitive dependency count
+            -- \| DEP_WEIGHT-FR-002: total dep-weight and transitive dependency count
             it "derives dwTotalWeight from sum of breakdown module counts" $
-                let pkg       = mkPackageName "root"
-                    breakdown = [ (mkPackageName "a", mkModuleCount 3)
-                                , (mkPackageName "b", mkModuleCount 7)
-                                ]
-                    result    = mkDepWeightResult pkg breakdown
-                in  unModuleCount (dwTotalWeight result) `shouldBe` 10
+                let pkg = mkPackageName "root"
+                    breakdown =
+                        [ (mkPackageName "a", mkModuleCount 3)
+                        , (mkPackageName "b", mkModuleCount 7)
+                        ]
+                    result = mkDepWeightResult pkg breakdown
+                 in unModuleCount (dwTotalWeight result) `shouldBe` 10
 
             it "derives dwDependencyCount from length of breakdown" $
-                let pkg       = mkPackageName "root"
-                    breakdown = [ (mkPackageName "a", mkModuleCount 3)
-                                , (mkPackageName "b", mkModuleCount 7)
-                                ]
-                    result    = mkDepWeightResult pkg breakdown
-                in  dwDependencyCount result `shouldBe` 2
+                let pkg = mkPackageName "root"
+                    breakdown =
+                        [ (mkPackageName "a", mkModuleCount 3)
+                        , (mkPackageName "b", mkModuleCount 7)
+                        ]
+                    result = mkDepWeightResult pkg breakdown
+                 in dwDependencyCount result `shouldBe` 2
 
         -- Test 4: mkDepthResult computes edges as max 0 (length path - 1)
         describe "mkDepthResult" $ do
-            -- | DEPTH-FR-001: length of longest directed path (number of edges)
+            -- \| DEPTH-FR-001: length of longest directed path (number of edges)
             it "computes depth as length path - 1 for non-empty path" $
-                let path   = map mkPackageName ["a", "b", "c", "d"]
+                let path = map mkPackageName ["a", "b", "c", "d"]
                     result = mkDepthResult path
-                in  drDepth result `shouldBe` 3
+                 in drDepth result `shouldBe` 3
 
             it "computes depth as 0 for single-node path" $
-                let path   = [mkPackageName "lone"]
+                let path = [mkPackageName "lone"]
                     result = mkDepthResult path
-                in  drDepth result `shouldBe` 0
+                 in drDepth result `shouldBe` 0
 
             it "computes depth as 0 for empty path" $
                 drDepth (mkDepthResult []) `shouldBe` 0
 
-            -- | DEPTH-FR-001: critical path is preserved exactly (independent of depth)
+            -- \| DEPTH-FR-001: critical path is preserved exactly (independent of depth)
             it "preserves critical path exactly" $
-                let path   = map mkPackageName ["a", "b", "c", "d"]
+                let path = map mkPackageName ["a", "b", "c", "d"]
                     result = mkDepthResult path
-                in  drCriticalPath result `shouldBe` path
+                 in drCriticalPath result `shouldBe` path
 
             it "depth and critical-path are both correct for the same input" $
-                let path   = map mkPackageName ["a", "b", "c", "d"]
+                let path = map mkPackageName ["a", "b", "c", "d"]
                     result = mkDepthResult path
-                in  (drDepth result, drCriticalPath result) `shouldBe` (3, path)
+                 in (drDepth result, drCriticalPath result) `shouldBe` (3, path)
 
         -- Test 5: mkHubScoreResult derives hsScore == hsFanIn * hsFanOut
         describe "mkHubScoreResult" $ do
-            -- | HUB_SCORE-FR-002: hub score alongside fan-in and fan-out
+            -- \| HUB_SCORE-FR-002: hub score alongside fan-in and fan-out
             it "derives hsScore as fanIn * fanOut" $
-                let pkg    = mkPackageName "hub"
+                let pkg = mkPackageName "hub"
                     result = mkHubScoreResult pkg 4 5
-                in  hsScore result `shouldBe` 20
+                 in hsScore result `shouldBe` 20
 
             it "derives hsScore as 0 when fanIn is 0" $
                 let result = mkHubScoreResult (mkPackageName "leaf") 0 7
-                in  hsScore result `shouldBe` 0
+                 in hsScore result `shouldBe` 0
 
-            -- | HUB_SCORE-FR-002: hsFanIn and hsFanOut are preserved as stored fields
+            -- \| HUB_SCORE-FR-002: hsFanIn and hsFanOut are preserved as stored fields
             it "preserves hsFanIn alongside score derivation" $
                 let result = mkHubScoreResult (mkPackageName "hub") 4 5
-                in  hsFanIn result `shouldBe` 4
+                 in hsFanIn result `shouldBe` 4
 
             it "preserves hsFanOut alongside score derivation" $
                 let result = mkHubScoreResult (mkPackageName "hub") 4 5
-                in  hsFanOut result `shouldBe` 5
+                 in hsFanOut result `shouldBe` 5
+
+            -- \| HUB_SCORE-FR-002: package identity preserved through smart constructor
+            it "preserves hsPackage through smart constructor (non-trivial name)" $
+                let pkg = mkPackageName "network-conduit-tls"
+                    result = mkHubScoreResult pkg 6 9
+                 in hsPackage result `shouldBe` pkg
 
         -- Test 6: mkRippleScoreResult derives score and count from contributors
         describe "mkRippleScoreResult" $ do
-            -- | RIPPLE_SCORE-FR-002: ripple score alongside blast-radius and top contributors
+            -- \| RIPPLE_SCORE-FR-002: ripple score alongside blast-radius and top contributors
             it "derives rsBlastRadiusCount from length of contributors" $
-                let pkg          = mkPackageName "root"
-                    contributors = [ (mkPackageName "a", mkModuleCount 5)
-                                   , (mkPackageName "b", mkModuleCount 3)
-                                   ]
-                    result       = mkRippleScoreResult pkg contributors
-                in  rsBlastRadiusCount result `shouldBe` 2
+                let pkg = mkPackageName "root"
+                    contributors =
+                        [ (mkPackageName "a", mkModuleCount 5)
+                        , (mkPackageName "b", mkModuleCount 3)
+                        ]
+                    result = mkRippleScoreResult pkg contributors
+                 in rsBlastRadiusCount result `shouldBe` 2
 
             it "derives rsScore from sum of contributor module counts" $
-                let pkg          = mkPackageName "root"
-                    contributors = [ (mkPackageName "a", mkModuleCount 5)
-                                   , (mkPackageName "b", mkModuleCount 3)
-                                   ]
-                    result       = mkRippleScoreResult pkg contributors
-                in  unRippleScore (rsScore result) `shouldBe` 8
+                let pkg = mkPackageName "root"
+                    contributors =
+                        [ (mkPackageName "a", mkModuleCount 5)
+                        , (mkPackageName "b", mkModuleCount 3)
+                        ]
+                    result = mkRippleScoreResult pkg contributors
+                 in unRippleScore (rsScore result) `shouldBe` 8
 
-            -- | RIPPLE_SCORE-FR-002: top contributors list is preserved in exact insertion order
+            -- \| RIPPLE_SCORE-FR-002: top contributors list is preserved in exact insertion order
             it "preserves rsTopContributors in exact insertion order (unsorted input)" $
-                let pkg          = mkPackageName "root"
+                let pkg = mkPackageName "root"
                     -- Deliberately unsorted: lower score first, higher score second
-                    contributors = [ (mkPackageName "b", mkModuleCount 3)
-                                   , (mkPackageName "a", mkModuleCount 5)
-                                   ]
-                    result       = mkRippleScoreResult pkg contributors
-                in  rsTopContributors result `shouldBe` contributors
+                    contributors =
+                        [ (mkPackageName "b", mkModuleCount 3)
+                        , (mkPackageName "a", mkModuleCount 5)
+                        ]
+                    result = mkRippleScoreResult pkg contributors
+                 in rsTopContributors result `shouldBe` contributors
+
+            -- \| RIPPLE_SCORE-FR-002: package identity preserved through smart constructor
+            it "preserves rsPackage through smart constructor (non-trivial name)" $
+                let pkg = mkPackageName "servant-client-core"
+                    contributors =
+                        [ (mkPackageName "warp", mkModuleCount 12)
+                        , (mkPackageName "http-client", mkModuleCount 8)
+                        ]
+                    result = mkRippleScoreResult pkg contributors
+                 in rsPackage result `shouldBe` pkg
 
         -- Test 7: mkRippleReportResult sorts rows descending by ripple score, tie-break ascending name
         describe "mkRippleReportResult" $ do
-            -- | RIPPLE_REPORT-FR-001: sorted by ripple-score descending
+            -- \| RIPPLE_REPORT-FR-001: sorted by ripple-score descending
             it "sorts rows by descending ripple score" $
                 let summary = ReportSummary 3 5 2 (mkRippleScore 20)
-                    rows    = [ mkSampleRow "a" 5
-                              , mkSampleRow "b" 20
-                              , mkSampleRow "c" 1
-                              ]
-                    result  = mkRippleReportResult summary rows
-                    scores  = map (unRippleScore . rrRippleScore) (rrRows result)
-                in  scores `shouldBe` [20, 5, 1]
+                    rows =
+                        [ mkSampleRow "a" 5
+                        , mkSampleRow "b" 20
+                        , mkSampleRow "c" 1
+                        ]
+                    result = mkRippleReportResult summary rows
+                    scores = map (unRippleScore . rrRippleScore) (rrRows result)
+                 in scores `shouldBe` [20, 5, 1]
 
             it "tie-breaks by ascending package name when scores are equal" $
                 let summary = ReportSummary 3 5 2 (mkRippleScore 10)
-                    rows    = [ mkSampleRow "charlie" 10
-                              , mkSampleRow "alpha"   10
-                              , mkSampleRow "bravo"   10
-                              ]
-                    result  = mkRippleReportResult summary rows
-                    names   = map rrName (rrRows result)
-                in  names `shouldBe` map mkPackageName ["alpha", "bravo", "charlie"]
+                    rows =
+                        [ mkSampleRow "charlie" 10
+                        , mkSampleRow "alpha" 10
+                        , mkSampleRow "bravo" 10
+                        ]
+                    result = mkRippleReportResult summary rows
+                    names = map rrName (rrRows result)
+                 in names `shouldBe` map mkPackageName ["alpha", "bravo", "charlie"]
 
-            -- | RIPPLE_REPORT-FR-002: summary is preserved exactly
+            -- \| RIPPLE_REPORT-FR-002: summary is preserved exactly
             it "preserves summary unchanged" $
                 let summary = ReportSummary 3 5 2 (mkRippleScore 20)
-                    rows    = [mkSampleRow "a" 5]
-                    result  = mkRippleReportResult summary rows
-                in  rrSummary result `shouldBe` summary
+                    rows = [mkSampleRow "a" 5]
+                    result = mkRippleReportResult summary rows
+                 in rrSummary result `shouldBe` summary
 
-            -- | RIPPLE_REPORT-FR-001: per-row payload fields are preserved after sorting
+            -- \| RIPPLE_REPORT-FR-001: per-row payload fields are preserved after sorting
             -- Only ordering may change; blastRadius, modules, fanIn, fanOut must survive intact.
             it "preserves per-row payload fields after sorting (only ordering changes)" $
-                let summary  = ReportSummary 3 5 2 (mkRippleScore 30)
+                let summary = ReportSummary 3 5 2 (mkRippleScore 30)
                     -- Build rows with distinct payloads so we can identify each after sort
-                    rowA     = RippleReportRow
-                                   { rrName        = mkPackageName "alpha"
-                                   , rrRippleScore = mkRippleScore 10
-                                   , rrBlastRadius = 2
-                                   , rrModules     = mkModuleCount 4
-                                   , rrFanIn       = 1
-                                   , rrFanOut      = 3
-                                   }
-                    rowB     = RippleReportRow
-                                   { rrName        = mkPackageName "bravo"
-                                   , rrRippleScore = mkRippleScore 20
-                                   , rrBlastRadius = 5
-                                   , rrModules     = mkModuleCount 8
-                                   , rrFanIn       = 2
-                                   , rrFanOut      = 6
-                                   }
+                    rowA =
+                        RippleReportRow
+                            { rrName = mkPackageName "alpha"
+                            , rrRippleScore = mkRippleScore 10
+                            , rrBlastRadius = 2
+                            , rrModules = mkModuleCount 4
+                            , rrFanIn = 1
+                            , rrFanOut = 3
+                            }
+                    rowB =
+                        RippleReportRow
+                            { rrName = mkPackageName "bravo"
+                            , rrRippleScore = mkRippleScore 20
+                            , rrBlastRadius = 5
+                            , rrModules = mkModuleCount 8
+                            , rrFanIn = 2
+                            , rrFanOut = 6
+                            }
                     -- Provide unsorted (alpha before bravo, but bravo has higher score)
-                    result   = mkRippleReportResult summary [rowA, rowB]
-                    sorted   = rrRows result
-                in  -- After descending sort, bravo (score=20) comes first
+                    result = mkRippleReportResult summary [rowA, rowB]
+                    sorted = rrRows result
+                 in -- After descending sort, bravo (score=20) comes first
                     sorted `shouldBe` [rowB, rowA]
 
         -- Test 8: mkWhyDependsResult preserves all provided fields
         describe "mkWhyDependsResult" $ do
-            -- | WHY_DEPENDS-FR-001: all distinct paths from A to B
+            -- \| WHY_DEPENDS-FR-001: all distinct paths from A to B
             it "preserves source package" $
-                let src    = mkPackageName "src"
-                    tgt    = mkPackageName "tgt"
+                let src = mkPackageName "src"
+                    tgt = mkPackageName "tgt"
                     result = mkWhyDependsResult src tgt [] False
-                in  wdSource result `shouldBe` src
+                 in wdSource result `shouldBe` src
 
             it "preserves target package" $
-                let src    = mkPackageName "src"
-                    tgt    = mkPackageName "tgt"
+                let src = mkPackageName "src"
+                    tgt = mkPackageName "tgt"
                     result = mkWhyDependsResult src tgt [] False
-                in  wdTarget result `shouldBe` tgt
+                 in wdTarget result `shouldBe` tgt
 
             it "preserves provided paths" $
-                let src    = mkPackageName "src"
-                    tgt    = mkPackageName "tgt"
-                    paths  = [[mkPackageName "src", mkPackageName "mid", mkPackageName "tgt"]]
+                let src = mkPackageName "src"
+                    tgt = mkPackageName "tgt"
+                    paths = [[mkPackageName "src", mkPackageName "mid", mkPackageName "tgt"]]
                     result = mkWhyDependsResult src tgt paths False
-                in  wdPaths result `shouldBe` paths
+                 in wdPaths result `shouldBe` paths
 
             it "preserves truncated flag" $
-                let src    = mkPackageName "src"
-                    tgt    = mkPackageName "tgt"
+                let src = mkPackageName "src"
+                    tgt = mkPackageName "tgt"
                     result = mkWhyDependsResult src tgt [] True
-                in  wdTruncated result `shouldBe` True
+                 in wdTruncated result `shouldBe` True
 
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via
@@ -418,48 +442,51 @@ spec = describe "CabalDepGraph scaffold" $ do
 ------------------------------------------------------------------------
 
 deltaRangeLabel :: DeltaRange -> String
-deltaRangeLabel DefaultDelta        = "DefaultDelta"
-deltaRangeLabel (ExplicitBase _)    = "ExplicitBase"
+deltaRangeLabel DefaultDelta = "DefaultDelta"
+deltaRangeLabel (ExplicitBase _) = "ExplicitBase"
 deltaRangeLabel (ExplicitRange _ _) = "ExplicitRange"
 
 deltaAnnotationLabel :: DeltaAnnotation -> String
-deltaAnnotationLabel New       = "New"
-deltaAnnotationLabel Removed   = "Removed"
-deltaAnnotationLabel Changed   = "Changed"
+deltaAnnotationLabel New = "New"
+deltaAnnotationLabel Removed = "Removed"
+deltaAnnotationLabel Changed = "Changed"
 deltaAnnotationLabel Unchanged = "Unchanged"
 
 outputFormatLabel :: OutputFormat -> String
 outputFormatLabel (Terminal _) = "Terminal"
-outputFormatLabel Json         = "Json"
-outputFormatLabel Html         = "Html"
+outputFormatLabel Json = "Json"
+outputFormatLabel Html = "Html"
 
 appErrorLabel :: AppError -> String
-appErrorLabel (UnknownPackage _ _)       = "UnknownPackage"
-appErrorLabel DuplicatePackage {}         = "DuplicatePackage"
-appErrorLabel (CabalParseError _ _)      = "CabalParseError"
-appErrorLabel (GitError _)               = "GitError"
-appErrorLabel (InvalidRevision _ _)      = "InvalidRevision"
-appErrorLabel NoBaseBranch               = "NoBaseBranch"
+appErrorLabel (UnknownPackage _ _) = "UnknownPackage"
+appErrorLabel DuplicatePackage{} = "DuplicatePackage"
+appErrorLabel (CabalParseError _ _) = "CabalParseError"
+appErrorLabel (GitError _) = "GitError"
+appErrorLabel (InvalidRevision _ _) = "InvalidRevision"
+appErrorLabel NoBaseBranch = "NoBaseBranch"
 appErrorLabel (MutuallyExclusiveFlags _ _) = "MutuallyExclusiveFlags"
-appErrorLabel LintWithoutThresholds      = "LintWithoutThresholds"
-appErrorLabel (EvolutionNotSupported _)  = "EvolutionNotSupported"
+appErrorLabel LintWithoutThresholds = "LintWithoutThresholds"
+appErrorLabel (EvolutionNotSupported _) = "EvolutionNotSupported"
 
 -- | Sample EvolutionPoint for functor law tests.
 sampleEP :: EvolutionPoint Int
 sampleEP =
-    let sha = either (error "impossible: hardcoded valid SHA") id
+    let sha =
+            either
+                (error "impossible: hardcoded valid SHA")
+                id
                 (mkCommitSHA "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")
         epoch = UTCTime (fromGregorian 2024 1 1) 0
-    in  EvolutionPoint sha epoch 42
+     in EvolutionPoint sha epoch 42
 
 -- | Helper for constructing a minimal RippleReportRow for sort tests.
 mkSampleRow :: String -> Int -> RippleReportRow
 mkSampleRow name score =
     RippleReportRow
-        { rrName        = mkPackageName (T.pack name)
+        { rrName = mkPackageName (T.pack name)
         , rrRippleScore = mkRippleScore score
         , rrBlastRadius = 0
-        , rrModules     = mkModuleCount 0
-        , rrFanIn       = 0
-        , rrFanOut      = 0
+        , rrModules = mkModuleCount 0
+        , rrFanIn = 0
+        , rrFanOut = 0
         }
