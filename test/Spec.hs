@@ -214,8 +214,8 @@ spec = describe "CabalDepGraph scaffold" $ do
         describe "mkBlastRadiusResult" $ do
             -- | BLAST_RADIUS-FR-002: count of affected packages
             it "derives brCount from Set.size of brPackages" $
-                let pkg   = mkPackageName "alpha"
-                    pkgs  = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
+                let pkg    = mkPackageName "alpha"
+                    pkgs   = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
                     result = mkBlastRadiusResult pkg pkgs
                 in  brCount result `shouldBe` Set.size pkgs
 
@@ -223,6 +223,13 @@ spec = describe "CabalDepGraph scaffold" $ do
                 let pkg    = mkPackageName "solo"
                     result = mkBlastRadiusResult pkg Set.empty
                 in  brCount result `shouldBe` 0
+
+            -- | BLAST_RADIUS-FR-002: brPackages set is preserved exactly, not only derived count
+            it "preserves brPackages set exactly" $
+                let pkg    = mkPackageName "alpha"
+                    pkgs   = Set.fromList [mkPackageName "beta", mkPackageName "gamma"]
+                    result = mkBlastRadiusResult pkg pkgs
+                in  brPackages result `shouldBe` pkgs
 
         -- Test 3: mkDepWeightResult derives total and count from breakdown
         describe "mkDepWeightResult" $ do
@@ -259,12 +266,16 @@ spec = describe "CabalDepGraph scaffold" $ do
             it "computes depth as 0 for empty path" $
                 drDepth (mkDepthResult []) `shouldBe` 0
 
-            -- | DEPTH-FR-001: critical path is preserved exactly alongside depth
-            it "preserves critical path exactly while depth is correct" $
+            -- | DEPTH-FR-001: critical path is preserved exactly (independent of depth)
+            it "preserves critical path exactly" $
                 let path   = map mkPackageName ["a", "b", "c", "d"]
                     result = mkDepthResult path
-                in  do  drDepth result `shouldBe` 3
-                        drCriticalPath result `shouldBe` path
+                in  drCriticalPath result `shouldBe` path
+
+            it "depth and critical-path are both correct for the same input" $
+                let path   = map mkPackageName ["a", "b", "c", "d"]
+                    result = mkDepthResult path
+                in  (drDepth result, drCriticalPath result) `shouldBe` (3, path)
 
         -- Test 5: mkHubScoreResult derives hsScore == hsFanIn * hsFanOut
         describe "mkHubScoreResult" $ do
@@ -277,6 +288,15 @@ spec = describe "CabalDepGraph scaffold" $ do
             it "derives hsScore as 0 when fanIn is 0" $
                 let result = mkHubScoreResult (mkPackageName "leaf") 0 7
                 in  hsScore result `shouldBe` 0
+
+            -- | HUB_SCORE-FR-002: hsFanIn and hsFanOut are preserved as stored fields
+            it "preserves hsFanIn alongside score derivation" $
+                let result = mkHubScoreResult (mkPackageName "hub") 4 5
+                in  hsFanIn result `shouldBe` 4
+
+            it "preserves hsFanOut alongside score derivation" $
+                let result = mkHubScoreResult (mkPackageName "hub") 4 5
+                in  hsFanOut result `shouldBe` 5
 
         -- Test 6: mkRippleScoreResult derives score and count from contributors
         describe "mkRippleScoreResult" $ do
@@ -297,11 +317,12 @@ spec = describe "CabalDepGraph scaffold" $ do
                     result       = mkRippleScoreResult pkg contributors
                 in  unRippleScore (rsScore result) `shouldBe` 8
 
-            -- | RIPPLE_SCORE-FR-002: top contributors list is preserved (same list/order)
-            it "preserves rsTopContributors in same order as provided" $
+            -- | RIPPLE_SCORE-FR-002: top contributors list is preserved in exact insertion order
+            it "preserves rsTopContributors in exact insertion order (unsorted input)" $
                 let pkg          = mkPackageName "root"
-                    contributors = [ (mkPackageName "a", mkModuleCount 5)
-                                   , (mkPackageName "b", mkModuleCount 3)
+                    -- Deliberately unsorted: lower score first, higher score second
+                    contributors = [ (mkPackageName "b", mkModuleCount 3)
+                                   , (mkPackageName "a", mkModuleCount 5)
                                    ]
                     result       = mkRippleScoreResult pkg contributors
                 in  rsTopContributors result `shouldBe` contributors
@@ -335,6 +356,33 @@ spec = describe "CabalDepGraph scaffold" $ do
                     rows    = [mkSampleRow "a" 5]
                     result  = mkRippleReportResult summary rows
                 in  rrSummary result `shouldBe` summary
+
+            -- | RIPPLE_REPORT-FR-001: per-row payload fields are preserved after sorting
+            -- Only ordering may change; blastRadius, modules, fanIn, fanOut must survive intact.
+            it "preserves per-row payload fields after sorting (only ordering changes)" $
+                let summary  = ReportSummary 3 5 2 (mkRippleScore 30)
+                    -- Build rows with distinct payloads so we can identify each after sort
+                    rowA     = RippleReportRow
+                                   { rrName        = mkPackageName "alpha"
+                                   , rrRippleScore = mkRippleScore 10
+                                   , rrBlastRadius = 2
+                                   , rrModules     = mkModuleCount 4
+                                   , rrFanIn       = 1
+                                   , rrFanOut      = 3
+                                   }
+                    rowB     = RippleReportRow
+                                   { rrName        = mkPackageName "bravo"
+                                   , rrRippleScore = mkRippleScore 20
+                                   , rrBlastRadius = 5
+                                   , rrModules     = mkModuleCount 8
+                                   , rrFanIn       = 2
+                                   , rrFanOut      = 6
+                                   }
+                    -- Provide unsorted (alpha before bravo, but bravo has higher score)
+                    result   = mkRippleReportResult summary [rowA, rowB]
+                    sorted   = rrRows result
+                in  -- After descending sort, bravo (score=20) comes first
+                    sorted `shouldBe` [rowB, rowA]
 
         -- Test 8: mkWhyDependsResult preserves all provided fields
         describe "mkWhyDependsResult" $ do
