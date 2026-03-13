@@ -80,6 +80,7 @@ import CabalDepGraph.Types (
     unPackageName,
     unRev,
  )
+import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr)
 import Control.Exception (evaluate)
 import Control.Monad (forM_)
 import Data.Aeson (Value (..))
@@ -100,6 +101,7 @@ import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
 import System.Directory (doesDirectoryExist, doesFileExist)
+import System.Exit (ExitCode (..))
 import System.Process (readProcess)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
@@ -3716,6 +3718,54 @@ spec = describe "CabalDepGraph scaffold" $ do
                         "expected MutuallyExclusiveFlags but got: " <> show other
                 Right _ ->
                     expectationFailure "expected Left MutuallyExclusiveFlags but got Right"
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Error RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Error" $ do
+        -- | ERROR_HANDLING-SC-001: every AppError constructor maps to ExitFailure 1.
+        -- RED: stub returns ExitSuccess, so all assertions fail.
+        it "ERROR_HANDLING-SC-001: every AppError constructor maps to ExitFailure 1" $ do
+            let errors =
+                    [ UnknownPackage (mkPackageName "foo") [mkPackageName "bar"]
+                    , DuplicatePackage (mkPackageName "foo") "/a" "/b"
+                    , CabalParseError "/some/path.cabal" "parse error detail"
+                    , GitError "git command failed"
+                    , InvalidRevision (mkRev "HEAD~1") "does not exist"
+                    , NoBaseBranch
+                    , MutuallyExclusiveFlags "--flag-a" "--flag-b"
+                    , LintWithoutThresholds
+                    , EvolutionNotSupported "this feature"
+                    ]
+            forM_ errors $ \err ->
+                appErrorToExitCode err `shouldBe` ExitFailure 1
+
+        -- | ERROR_HANDLING-SC-002: UnknownPackage message includes the typo
+        -- package name and a deterministic comma-separated suggestions list.
+        -- RED: stub returns a generic message, so the assertions fail.
+        it "ERROR_HANDLING-SC-002: UnknownPackage message includes typo package and suggestions" $ do
+            let typo = mkPackageName "cabal-dep-grph"
+                suggestions = [mkPackageName "cabal-dep-graph", mkPackageName "cabal-dep-tree"]
+                msg = appErrorToStderr (UnknownPackage typo suggestions)
+            T.isInfixOf "cabal-dep-grph" msg `shouldBe` True
+            T.isInfixOf "cabal-dep-graph" msg `shouldBe` True
+            T.isInfixOf "cabal-dep-tree" msg `shouldBe` True
+
+        -- | ERROR_HANDLING-SC-003: MutuallyExclusiveFlags message includes both flags.
+        -- RED: stub returns a generic message, so the assertions fail.
+        it "ERROR_HANDLING-SC-003: MutuallyExclusiveFlags message includes both flag names" $ do
+            let msg = appErrorToStderr (MutuallyExclusiveFlags "--json" "--html")
+            T.isInfixOf "--json" msg `shouldBe` True
+            T.isInfixOf "--html" msg `shouldBe` True
+
+        -- | ERROR_HANDLING-SC-004: InvalidRevision message includes the revision and reason.
+        -- RED: stub returns a generic message, so the assertions fail.
+        it "ERROR_HANDLING-SC-004: InvalidRevision message includes rev and reason" $ do
+            let rev = mkRev "deadbeef"
+                reason = "unknown ref"
+                msg = appErrorToStderr (InvalidRevision rev reason)
+            T.isInfixOf "deadbeef" msg `shouldBe` True
+            T.isInfixOf "unknown ref" msg `shouldBe` True
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
 it contains.  Builds a DAG by only allowing edges from pkg_i to pkg_j where
