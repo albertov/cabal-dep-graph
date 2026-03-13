@@ -25,6 +25,7 @@ library
     CabalDepGraph.CabalParser
     CabalDepGraph.Git
     CabalDepGraph.Graph
+    CabalDepGraph.Output.Json
     CabalDepGraph.Output.Types
     CabalDepGraph.Query.BlastRadius
     CabalDepGraph.Query.Depth
@@ -33,6 +34,7 @@ library
     CabalDepGraph.Score.Types
     CabalDepGraph.Types
   build-depends:
+    , aeson         >=2.0  && <3
     , base          >=4.17 && <5
     , bytestring    >=0.11 && <1
     , Cabal-syntax  >=3.12 && <4
@@ -56,6 +58,7 @@ test-suite cabal-dep-graph-test
   main-is:        Spec.hs
   other-modules:  CabalDepGraph.Git.Mock
   build-depends:
+    , aeson           >=2.0  && <3
     , base            >=4.17 && <5
     , bytestring      >=0.11 && <1
     , cabal-dep-graph

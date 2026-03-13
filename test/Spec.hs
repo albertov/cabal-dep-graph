@@ -7,6 +7,13 @@ import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
 import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
+import CabalDepGraph.Output.Json (
+    renderBlastRadiusResult,
+    renderDepthResult,
+    renderGraphBuildResult,
+    renderHubScoreResult,
+    renderWhyDependsResult,
+ )
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -56,6 +63,9 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (evaluate)
 import Control.Monad (forM_)
+import Data.Aeson (Value (..))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
@@ -1946,6 +1956,303 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Left err ->
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show err
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Output.Json RED tests
+    -- -----------------------------------------------------------------------
+    -- | OUTPUT_MODES-FR-003: "The CLI SHALL support --json mode that emits
+    -- machine-readable output with a stable, documented schema for each command.
+    -- JSON outputs SHALL include all data available in terminal mode."
+    -- | OUTPUT_MODES-SC-006: "Given --json for ripple-report, Then output is
+    -- valid JSON containing all report data."
+    -- | OUTPUT_MODES-SC-007: "Given --json and piping to another tool, Then the
+    -- command emits only JSON to stdout and exits 0 on success."
+    describe "CabalDepGraph.Output.Json" $ do
+        -- -----------------------------------------------------------------------
+        -- renderBlastRadiusResult
+        -- -----------------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- renderBlastRadiusResult must emit an object with keys "package",
+        -- "count", and "packages".  The "packages" array must be sorted
+        -- deterministically (ascending) — two packages "z" and "a" must
+        -- appear as ["a","z"], not ["z","a"].
+        -- STUB: returns Null → not an object → key lookups fail.
+        describe "renderBlastRadiusResult" $ do
+            let fixture =
+                    mkBlastRadiusResult
+                        (mkPackageName "core")
+                        (Set.fromList [mkPackageName "z", mkPackageName "a"])
+                result = renderBlastRadiusResult fixture
+
+            it "OUTPUT_MODES-FR-003: result is a JSON object (not Null)" $
+                result `shouldNotBe` Null
+
+            it "OUTPUT_MODES-FR-003: result contains key 'package'" $
+                case result of
+                    Aeson.Object obj ->
+                        Aeson.Object obj
+                            `shouldBe` Aeson.Object (KeyMap.fromList [("package", Aeson.String "core"), ("count", Aeson.Number 2), ("packages", Aeson.Array (pure (Aeson.String "a") <> pure (Aeson.String "z")))])
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'package' key is the queried package name" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "package" obj `shouldBe` Just (Aeson.String "core")
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'count' key equals size of packages set" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "count" obj `shouldBe` Just (Aeson.Number 2)
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'packages' array is sorted ascending (a before z)" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "packages" obj
+                            `shouldBe` Just
+                                ( Aeson.Array
+                                    ( pure (Aeson.String "a")
+                                        <> pure (Aeson.String "z")
+                                    )
+                                )
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+        -- -----------------------------------------------------------------------
+        -- renderWhyDependsResult
+        -- -----------------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- renderWhyDependsResult must emit an object with keys "source",
+        -- "target", "paths", and "truncated".
+        -- STUB: returns Null → all key lookups fail.
+        describe "renderWhyDependsResult" $ do
+            let fixture =
+                    mkWhyDependsResult
+                        (mkPackageName "a")
+                        (mkPackageName "c")
+                        [[mkPackageName "a", mkPackageName "b", mkPackageName "c"]]
+                        True
+                result = renderWhyDependsResult fixture
+
+            it "OUTPUT_MODES-FR-003: result is a JSON object (not Null)" $
+                result `shouldNotBe` Null
+
+            it "OUTPUT_MODES-FR-003: 'source' key is the source package name" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "source" obj `shouldBe` Just (Aeson.String "a")
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'target' key is the target package name" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "target" obj `shouldBe` Just (Aeson.String "c")
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'paths' key contains one path [a,b,c]" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "paths" obj
+                            `shouldBe` Just
+                                ( Aeson.Array
+                                    ( pure
+                                        ( Aeson.Array
+                                            ( pure (Aeson.String "a")
+                                                <> pure (Aeson.String "b")
+                                                <> pure (Aeson.String "c")
+                                            )
+                                        )
+                                    )
+                                )
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'truncated' key is True" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "truncated" obj `shouldBe` Just (Aeson.Bool True)
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+        -- -----------------------------------------------------------------------
+        -- renderDepthResult
+        -- -----------------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- renderDepthResult must emit an object with keys "depth" and
+        -- "criticalPath".  depth=2 for a 3-package path [a,b,c].
+        -- STUB: returns Null → all key lookups fail.
+        describe "renderDepthResult" $ do
+            let fixture =
+                    mkDepthResult
+                        [mkPackageName "a", mkPackageName "b", mkPackageName "c"]
+                result = renderDepthResult fixture
+
+            it "OUTPUT_MODES-FR-003: result is a JSON object (not Null)" $
+                result `shouldNotBe` Null
+
+            it "OUTPUT_MODES-FR-003: 'depth' key equals 2 for 3-package path" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "depth" obj `shouldBe` Just (Aeson.Number 2)
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'criticalPath' key contains [a,b,c]" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "criticalPath" obj
+                            `shouldBe` Just
+                                ( Aeson.Array
+                                    ( pure (Aeson.String "a")
+                                        <> pure (Aeson.String "b")
+                                        <> pure (Aeson.String "c")
+                                    )
+                                )
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+        -- -----------------------------------------------------------------------
+        -- renderHubScoreResult
+        -- -----------------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- renderHubScoreResult must emit an object with keys "package",
+        -- "score", "fanIn", and "fanOut".
+        -- fanIn=3, fanOut=4, score=3*4=12.
+        -- STUB: returns Null → all key lookups fail.
+        describe "renderHubScoreResult" $ do
+            let fixture = mkHubScoreResult (mkPackageName "hub") 3 4
+                result = renderHubScoreResult fixture
+
+            it "OUTPUT_MODES-FR-003: result is a JSON object (not Null)" $
+                result `shouldNotBe` Null
+
+            it "OUTPUT_MODES-FR-003: 'package' key is hub" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "package" obj `shouldBe` Just (Aeson.String "hub")
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'score' key is fanIn*fanOut = 12" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "score" obj `shouldBe` Just (Aeson.Number 12)
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'fanIn' key is 3" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "fanIn" obj `shouldBe` Just (Aeson.Number 3)
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'fanOut' key is 4" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "fanOut" obj `shouldBe` Just (Aeson.Number 4)
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+        -- -----------------------------------------------------------------------
+        -- renderGraphBuildResult (ParseClean)
+        -- -----------------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
+        -- renderGraphBuildResult for a ParseClean result must emit:
+        -- { "graph": {"alpha": ["beta"], "beta": []},
+        --   "cabalPaths": ["alpha.cabal","beta.cabal"],
+        --   "parseReport": {"status": "clean", "errors": []}
+        -- }
+        -- STUB: returns Null → all key lookups fail.
+        describe "renderGraphBuildResult (ParseClean)" $ do
+            let pkgAlpha =
+                    mkPackageInfo
+                        (mkPackageName "alpha")
+                        "alpha.cabal"
+                        (Set.singleton (mkPackageName "beta"))
+                        (mkModuleCount 2)
+                pkgBeta =
+                    mkPackageInfo
+                        (mkPackageName "beta")
+                        "beta.cabal"
+                        Set.empty
+                        (mkModuleCount 1)
+                graphResult = buildGraph [pkgAlpha, pkgBeta]
+                fixture = case graphResult of
+                    Left err -> error $ "buildGraph failed in test fixture: " <> show err
+                    Right g ->
+                        GraphBuildResult
+                            { gbrGraph = g
+                            , gbrCabalPaths = ["alpha.cabal", "beta.cabal"]
+                            , gbrParseReport = ParseClean
+                            }
+                result = renderGraphBuildResult fixture
+
+            it "OUTPUT_MODES-FR-003: result is a JSON object (not Null)" $
+                result `shouldNotBe` Null
+
+            it "OUTPUT_MODES-FR-003: 'cabalPaths' key contains [alpha.cabal,beta.cabal]" $
+                case result of
+                    Aeson.Object obj ->
+                        KeyMap.lookup "cabalPaths" obj
+                            `shouldBe` Just
+                                ( Aeson.Array
+                                    ( pure (Aeson.String "alpha.cabal")
+                                        <> pure (Aeson.String "beta.cabal")
+                                    )
+                                )
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'parseReport' status is 'clean'" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "parseReport" obj of
+                            Just (Aeson.Object pr) ->
+                                KeyMap.lookup "status" pr `shouldBe` Just (Aeson.String "clean")
+                            Just other ->
+                                expectationFailure $
+                                    "expected parseReport Object but got: " <> show other
+                            Nothing ->
+                                expectationFailure "missing 'parseReport' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'parseReport' errors is empty array" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "parseReport" obj of
+                            Just (Aeson.Object pr) ->
+                                KeyMap.lookup "errors" pr `shouldBe` Just (Aeson.Array mempty)
+                            Just other ->
+                                expectationFailure $
+                                    "expected parseReport Object but got: " <> show other
+                            Nothing ->
+                                expectationFailure "missing 'parseReport' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'graph' alpha node has [beta] dependency" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "graph" obj of
+                            Just (Aeson.Object g) ->
+                                KeyMap.lookup "alpha" g
+                                    `shouldBe` Just (Aeson.Array (pure (Aeson.String "beta")))
+                            Just other ->
+                                expectationFailure $
+                                    "expected graph Object but got: " <> show other
+                            Nothing ->
+                                expectationFailure "missing 'graph' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-FR-003: 'graph' beta node has empty dependency array" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "graph" obj of
+                            Just (Aeson.Object g) ->
+                                KeyMap.lookup "beta" g
+                                    `shouldBe` Just (Aeson.Array mempty)
+                            Just other ->
+                                expectationFailure $
+                                    "expected graph Object but got: " <> show other
+                            Nothing ->
+                                expectationFailure "missing 'graph' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
 
     -- -----------------------------------------------------------------------
     -- Property invariants
