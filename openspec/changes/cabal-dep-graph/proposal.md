@@ -24,6 +24,7 @@ Large Haskell mono-repos suffer from invisible coupling: a change to one package
   - **Default (terminal)**: beautiful, colorful CLI output — ANSI colors, Unicode box-drawing, sparklines, color-coded severity. A joy to read in a terminal. Supports `--no-color` flag, and automatically falls back to graceful plain-text output when stdout is a pipe or the terminal lacks color support (respects `NO_COLOR` env var / `TERM=dumb`).
   - **`--json`**: machine-readable JSON for scripting, metrics pipelines, and programmatic consumption
   - **`--html`**: self-contained single-file HTML report (all CSS/JS inlined, no external dependencies) — visually stunning, suitable for publishing as Jenkins build artifacts. Interactive where appropriate (collapsible trees for why-depends, sortable tables for ripple-report, hover details).
+- Cross-cutting flag: **`--evolution=<rev>..<rev>`** — available on metric commands (ripple-report, ripple-score, dep-weight, depth, hub-score, blast-radius), builds the graph at every commit between two revisions and produces a time-series table with trend sparklines. Intelligently filters to only commits that touch `.cabal` files (skipping no-ops). Evaluates all matching commits (no sampling). In JSON: full time-series array. In HTML: interactive charts.
 - **Lint mode**: configurable thresholds that exit non-zero when a metric exceeds a limit or increases beyond a delta, suitable for CI gating (composes with `--delta` for regression detection)
 
 ## Capabilities
@@ -39,6 +40,7 @@ Large Haskell mono-repos suffer from invisible coupling: a change to one package
 - `ripple-score`: Scoring a package by the aggregate weight of its blast-radius closure — the total rebuild cost it imposes on the repo when it changes
 - `ripple-report`: Generating a ranked report of all packages by ripple-score, serving as the top-level coupling health dashboard
 - `delta-mode`: Cross-cutting `--delta[=<rev-range>]` flag that compares graph state across git revisions, defaulting to `merge-base(main, HEAD)..HEAD`
+- `evolution-mode`: Cross-cutting `--evolution=<rev>..<rev>` flag that builds graphs at every cabal-touching commit in a range and produces time-series output with trends
 - `output-modes`: Three output formats — colorful ANSI terminal (default), `--json` for machine consumption, `--html` for self-contained stunning single-file reports (viewable in Jenkins). Plus CI lint mode with configurable thresholds and non-zero exit codes
 
 ### Modified Capabilities
@@ -56,10 +58,20 @@ Large Haskell mono-repos suffer from invisible coupling: a change to one package
   - HTML output is NOT snapshot-tested (too brittle, tested manually / visually)
 - **Property tests**: algebraic laws on the graph via hspec's built-in QuickCheck integration (e.g., blast-radius of a leaf is empty, blast-radius of root is everything, dep-weight is monotonic with added edges)
 
+## Build & Dev Environment
+
+- **Hermetic Nix flake** following the `openapi-codegen` pattern:
+  - `haskell.nix` with `cabalProject` for hermetic Haskell builds (GHC 9.12)
+  - `shellFor` devshell with `cabal`, `hlint`, `fourmolu`, `ghcid`
+  - `treefmt-nix` for formatting (nixfmt, fourmolu, deadnix)
+  - Nix checks: formatting, hlint, test suite
+  - IOG binary cache for fast CI builds
+- **Git interface**: `shelly` with `proc` (never `shell`/`System.Process`) for all git commands
+
 ## Impact
 
 - **New binary/library**: standalone Haskell tool, no changes to existing code
-- **Dependencies**: will depend on `Cabal-syntax` for `.cabal` file parsing, standard graph libraries (e.g., `algebraic-graphs` or `containers`), `process` or similar for git rev resolution in delta mode, and a templating/HTML generation approach for self-contained HTML reports
-- **Test dependencies**: `hspec` (with built-in QuickCheck for property tests), snapshot testing (e.g., `hspec-golden` or similar), test fixtures (synthetic `.cabal` projects)
+- **Dependencies**: `Cabal-syntax` for `.cabal` file parsing, `containers` (`Data.Graph`) for graph operations, `shelly` for git interface, `neat-interpolation` for quasiquoted HTML/text templating
+- **Test dependencies**: `hspec` (with built-in QuickCheck for property tests), `hspec-golden` for snapshot testing, `criterion` for benchmarks, test fixtures (synthetic `.cabal` projects of varying sizes)
 - **CI integration**: designed to be invoked as a CI step; lint mode returns non-zero exit codes on threshold violations; `--delta` defaults to PR diff for zero-config CI usage
 - **No breaking changes**: entirely additive
