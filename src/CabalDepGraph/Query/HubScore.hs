@@ -38,7 +38,7 @@ hubScore graph pkg =
                  in Left (UnknownPackage pkg suggestions)
 
 {- | Compute hub scores for all packages in the graph, sorted by score
-descending (ties broken arbitrarily).
+descending (ties broken by package name ascending).
 
 HUB_SCORE-FR-003
 -}
