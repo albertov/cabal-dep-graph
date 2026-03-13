@@ -831,7 +831,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Graph RED tests
     -- -----------------------------------------------------------------------
-    -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+    -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
     describe "CabalDepGraph.Graph" $ do
         -- Shared in-memory PackageInfo helpers (no file I/O required).
         -- We build a small mono-repo: chain-a → chain-b → chain-c → chain-d
@@ -870,7 +870,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- GRAPH_CONSTRUCTION-FR-005 / SC-011: internal edge A→B included
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011
         -- STRENGTHENED: exact adjacency-set assertion — chain-a must have
         -- EXACTLY {chain-b} (SC-012: base excluded; no extra edges).
         -- RED: stub returns empty map → outgoingDeps returns Nothing → fails.
@@ -879,7 +879,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g -> outgoingDeps g (mkPackageName "chain-a") `shouldSatisfy` (Nothing /=)
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- STRENGTHENED: exact adjacency-set equality for chain-a.
         -- chain-a depends on base (external) and chain-b (internal).
         -- Expected adjacency: exactly {chain-b} — base excluded, no extras.
@@ -891,7 +891,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     outgoingDeps g (mkPackageName "chain-a")
                         `shouldBe` Just (Set.fromList [mkPackageName "chain-b"])
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- STRENGTHENED: exact adjacency-set equality for chain-b.
         -- chain-b depends on base (external) and chain-c (internal).
         -- Expected adjacency: exactly {chain-c} — base excluded, no extras.
@@ -903,7 +903,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     outgoingDeps g (mkPackageName "chain-b")
                         `shouldBe` Just (Set.fromList [mkPackageName "chain-c"])
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- STRENGTHENED: exact adjacency-set equality for chain-c.
         -- chain-c depends on base (external) and chain-d (internal).
         -- Expected adjacency: exactly {chain-d} — base excluded, no extras.
@@ -919,7 +919,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- GRAPH_CONSTRUCTION-SC-012: external deps excluded from edges
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-SC-012
+        -- \| GRAPH_CONSTRUCTION-SC-012
         -- STRENGTHENED: exact empty adjacency assertion for chain-d.
         -- chain-d has only external dep (base) — adjacency must be exactly {}.
         -- RED: stub returns empty map → node absent → fails.
@@ -934,7 +934,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- Isolated nodes: packages with no internal deps appear as nodes
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005: isolated packages present as nodes
+        -- \| GRAPH_CONSTRUCTION-FR-005: isolated packages present as nodes
         -- RED: stub returns empty map → Nothing
         it "GRAPH_CONSTRUCTION-FR-005: isolated-1 present as isolated node in graph" $
             case buildGraph isolatedPackages of
@@ -942,7 +942,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right g ->
                     outgoingDeps g (mkPackageName "isolated-1") `shouldBe` Just Set.empty
 
-        -- | GRAPH_CONSTRUCTION-FR-005: all three isolated packages are nodes
+        -- \| GRAPH_CONSTRUCTION-FR-005: all three isolated packages are nodes
         -- RED: stub returns empty map → all absent
         it "GRAPH_CONSTRUCTION-FR-005: all isolated packages appear as nodes with empty adjacency" $
             case buildGraph isolatedPackages of
@@ -956,7 +956,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- Star topology correctness
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- STRENGTHENED: exact adjacency-set equality for star-leaf1.
         -- star-leaf1 depends on base (external) and star-center (internal).
         -- Expected adjacency: exactly {star-center} — no extras.
@@ -968,7 +968,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     outgoingDeps g (mkPackageName "star-leaf1")
                         `shouldBe` Just (Set.fromList [mkPackageName "star-center"])
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- STRENGTHENED: exact adjacency-set equality for star-leaf2.
         -- Expected adjacency: exactly {star-center} — no extras.
         -- RED: stub returns empty map → Nothing → fails.
@@ -979,7 +979,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     outgoingDeps g (mkPackageName "star-leaf2")
                         `shouldBe` Just (Set.fromList [mkPackageName "star-center"])
 
-        -- | GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
+        -- \| GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- STRENGTHENED: exact adjacency-set equality for star-leaf3.
         -- Expected adjacency: exactly {star-center} — no extras.
         -- RED: stub returns empty map → Nothing → fails.
@@ -990,7 +990,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     outgoingDeps g (mkPackageName "star-leaf3")
                         `shouldBe` Just (Set.fromList [mkPackageName "star-center"])
 
-        -- | GRAPH_CONSTRUCTION-SC-012
+        -- \| GRAPH_CONSTRUCTION-SC-012
         -- STRENGTHENED: exact empty adjacency assertion for star-center.
         -- star-center depends only on base (external) — adjacency must be exactly {}.
         -- RED: stub returns empty map → node absent → fails.
@@ -1005,7 +1005,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- Graph node count invariant
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005: all input packages become nodes
+        -- \| GRAPH_CONSTRUCTION-FR-005: all input packages become nodes
         -- RED: stub returns empty map → size 0 /= expected
         it "GRAPH_CONSTRUCTION-FR-005: graph node count equals input package count (chain)" $
             case buildGraph chainPackages of
@@ -1013,7 +1013,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right g ->
                     Map.size (unDepGraph g) `shouldBe` length chainPackages
 
-        -- | GRAPH_CONSTRUCTION-FR-005: graph node count for isolated topology
+        -- \| GRAPH_CONSTRUCTION-FR-005: graph node count for isolated topology
         -- RED: stub returns empty map → size 0 /= 3
         it "GRAPH_CONSTRUCTION-FR-005: graph node count equals input package count (isolated)" $
             case buildGraph isolatedPackages of
@@ -1021,7 +1021,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right g ->
                     Map.size (unDepGraph g) `shouldBe` length isolatedPackages
 
-        -- | GRAPH_CONSTRUCTION-FR-005: graph node count for star topology
+        -- \| GRAPH_CONSTRUCTION-FR-005: graph node count for star topology
         -- RED: stub returns empty map → size 0 /= 4
         it "GRAPH_CONSTRUCTION-FR-005: graph node count equals input package count (star)" $
             case buildGraph starPackages of
@@ -1040,7 +1040,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
         -- ----------------------------------------------------------------
 
-        -- | Acyclicity for chain topology.
+        -- \| Acyclicity for chain topology.
         -- Pre-condition: graph must have exactly length chainPackages nodes.
         -- If the stub returns empty map, size 0 /= 4 → fails before acyclicity.
         -- RED: stub → node count wrong → explicit failure.
@@ -1054,7 +1054,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- Acyclicity: DFS from every node must encounter no back-edge
                     isAcyclic g `shouldBe` True
 
-        -- | Acyclicity for star topology.
+        -- \| Acyclicity for star topology.
         -- Pre-condition: graph must have exactly length starPackages nodes.
         -- RED: stub → node count 0 /= 4 → fails before acyclicity check.
         it "GRAPH_CONSTRUCTION-FR-005: star graph is acyclic (DAG) and has correct node count" $
@@ -1071,7 +1071,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- Empty input
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005: empty input yields empty graph (PASSES in RED)
+        -- \| GRAPH_CONSTRUCTION-FR-005: empty input yields empty graph (PASSES in RED)
         it "GRAPH_CONSTRUCTION-FR-005: buildGraph [] returns Right with empty adjacency map" $
             case buildGraph [] of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
@@ -1081,7 +1081,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- outgoingDeps returns Nothing for unknown package
         -- ----------------------------------------------------------------
 
-        -- | GRAPH_CONSTRUCTION-FR-005: unknown package returns Nothing (PASSES in RED)
+        -- \| GRAPH_CONSTRUCTION-FR-005: unknown package returns Nothing (PASSES in RED)
         it "GRAPH_CONSTRUCTION-FR-005: outgoingDeps returns Nothing for package not in graph" $
             case buildGraph chainPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err

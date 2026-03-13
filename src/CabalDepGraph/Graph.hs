@@ -1,20 +1,20 @@
-module CabalDepGraph.Graph
-    ( -- * Graph type
-      DepGraph
-    , unDepGraph
+module CabalDepGraph.Graph (
+    -- * Graph type
+    DepGraph,
+    unDepGraph,
 
-      -- * Construction
-    , buildGraph
+    -- * Construction
+    buildGraph,
 
-      -- * Query
-    , outgoingDeps
-    ) where
+    -- * Query
+    outgoingDeps,
+) where
 
 import CabalDepGraph.Types (AppError (..), PackageInfo, PackageName, piDependencies, piName, piPath)
 import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as Map
+import qualified Data.Map.Strict as Map
 import Data.Set (Set)
-import Data.Set qualified as Set
+import qualified Data.Set as Set
 
 ------------------------------------------------------------------------
 -- Graph type
@@ -60,21 +60,21 @@ buildGraph pkgs = do
             foldl
                 ( \m pkg ->
                     let internalDeps = Set.intersection (piDependencies pkg) internalNames
-                    in  Map.insert (piName pkg) internalDeps m
+                     in Map.insert (piName pkg) internalDeps m
                 )
                 Map.empty
                 pkgs
     Right (DepGraph adj)
   where
-    checkDup
-        :: Either AppError (Map PackageName FilePath)
-        -> PackageInfo
-        -> Either AppError (Map PackageName FilePath)
+    checkDup ::
+        Either AppError (Map PackageName FilePath) ->
+        PackageInfo ->
+        Either AppError (Map PackageName FilePath)
     checkDup (Left e) _ = Left e
     checkDup (Right m) pkg =
         let name = piName pkg
             path = piPath pkg
-        in  case Map.lookup name m of
+         in case Map.lookup name m of
                 Just existingPath ->
                     Left (DuplicatePackage name existingPath path)
                 Nothing ->
