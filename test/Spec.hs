@@ -1,6 +1,7 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
+import CabalDepGraph.Build (GraphBuildResult (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
@@ -1087,6 +1088,121 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
                     outgoingDeps g (mkPackageName "unknown-pkg") `shouldBe` Nothing
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Build RED tests
+    -- -----------------------------------------------------------------------
+    -- GRAPH_CONSTRUCTION-FR-001: discover .cabal files via git list + .cabal filter
+    -- GRAPH_CONSTRUCTION-FR-002: read each cabal via git show rev:path
+    -- GRAPH_CONSTRUCTION-SC-004: HEAD revision reads correct content
+    -- GRAPH_CONSTRUCTION-SC-005: different revisions yield different outcomes
+    describe "CabalDepGraph.Build" $ do
+
+        -- \| GRAPH_CONSTRUCTION-FR-001 + FR-002 + SC-004:
+        -- A store with chain-a and chain-b .cabal bytes at HEAD yields a graph
+        -- with the internal edge chain-a -> chain-b, and excludes external dep 'base'.
+        --
+        -- RED: stub returns an empty graph, so outgoingDeps is Nothing and the
+        -- edge assertion fails.
+        it "GRAPH_CONSTRUCTION-FR-001+FR-002+SC-004: pipeline at HEAD produces graph with chain-a->chain-b edge" $ do
+            chainABytes <- BS.readFile "test/fixtures/chain/a.cabal"
+            chainBBytes <- BS.readFile "test/fixtures/chain/b.cabal"
+            let rev = mkRev "HEAD"
+                store =
+                    Map.fromList
+                        [ ((rev, "chain-a/chain-a.cabal"), chainABytes)
+                        , ((rev, "chain-b/chain-b.cabal"), chainBBytes)
+                        ]
+                ops = mockGitOps store
+            case buildGraphAtRev ops rev of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right result -> do
+                    let g = gbrGraph result
+                        chainA = mkPackageName "chain-a"
+                        chainB = mkPackageName "chain-b"
+                        base   = mkPackageName "base"
+                    -- FR-001 + FR-002: edge chain-a -> chain-b must exist (internal dep)
+                    outgoingDeps g chainA
+                        `shouldBe` Just (Set.singleton chainB)
+                    -- SC-004: external dep 'base' must NOT appear as a graph node
+                    outgoingDeps g base `shouldBe` Nothing
+
+        -- \| GRAPH_CONSTRUCTION-FR-002 (malformed cabal):
+        -- A store containing a malformed .cabal file at HEAD yields
+        -- Left (CabalParseError path msg) with the matching path and non-empty msg.
+        --
+        -- RED: stub always returns Right (empty graph), so Left is never produced.
+        it "GRAPH_CONSTRUCTION-FR-002: malformed cabal in store yields Left CabalParseError with path and non-empty msg" $ do
+            let rev     = mkRev "HEAD"
+                badPath = "bad/bad.cabal"
+                store   = Map.fromList [((rev, badPath), BC8.pack "not a valid cabal @@@@")]
+                ops     = mockGitOps store
+            case buildGraphAtRev ops rev of
+                Right _ ->
+                    expectationFailure
+                        "expected Left (CabalParseError ...) but got Right"
+                Left (CabalParseError path msg) -> do
+                    path `shouldBe` badPath
+                    T.null msg `shouldBe` False
+                Left other ->
+                    expectationFailure $
+                        "expected CabalParseError but got: " <> show other
+
+        -- \| GRAPH_CONSTRUCTION-SC-005:
+        -- Same path with different bytes at rev1 vs rev2 produces different graphs.
+        -- At rev1: chain-a depends on chain-b (edge exists).
+        -- At rev2: chain-a has no internal deps (edge absent).
+        --
+        -- RED: stub returns empty graph for both revs, so the rev1 edge assertion
+        -- fails (Nothing /= Just {chain-b}).
+        it "GRAPH_CONSTRUCTION-SC-005: pipeline uses the requested rev (different revs -> different outcomes)" $ do
+            chainABytes <- BS.readFile "test/fixtures/chain/a.cabal"
+            chainBBytes <- BS.readFile "test/fixtures/chain/b.cabal"
+            -- chain-a at rev2 has no internal deps (only external 'base')
+            let chainAv2Bytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          chain-a"
+                            , "version:       0.2.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  exposed-modules: ChainA"
+                            , "  build-depends: base >=4.17 && <5"
+                            , "  default-language: GHC2021"
+                            ]
+                rev1  = mkRev "abc123"
+                rev2  = mkRev "def456"
+                cabalPath = "chain-a/chain-a.cabal"
+                bPath     = "chain-b/chain-b.cabal"
+                store =
+                    Map.fromList
+                        [ ((rev1, cabalPath), chainABytes)
+                        , ((rev1, bPath),     chainBBytes)
+                        , ((rev2, cabalPath), chainAv2Bytes)
+                        ]
+                opsRev1 = mockGitOps store
+                opsRev2 = mockGitOps store
+                chainA = mkPackageName "chain-a"
+                chainB = mkPackageName "chain-b"
+            -- rev1: edge chain-a -> chain-b exists
+            case buildGraphAtRev opsRev1 rev1 of
+                Left err ->
+                    expectationFailure $
+                        "rev1 expected Right but got Left: " <> show err
+                Right result1 ->
+                    outgoingDeps (gbrGraph result1) chainA
+                        `shouldBe` Just (Set.singleton chainB)
+            -- rev2: edge chain-a -> chain-b absent (chain-a v2 has no internal deps)
+            case buildGraphAtRev opsRev2 rev2 of
+                Left err ->
+                    expectationFailure $
+                        "rev2 expected Right but got Left: " <> show err
+                Right result2 ->
+                    outgoingDeps (gbrGraph result2) chainA
+                        `shouldBe` Just Set.empty
 
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via

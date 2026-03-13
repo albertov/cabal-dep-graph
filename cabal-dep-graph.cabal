@@ -21,6 +21,7 @@ library
   hs-source-dirs:  src
   exposed-modules:
     CabalDepGraph
+    CabalDepGraph.Build
     CabalDepGraph.CabalParser
     CabalDepGraph.Git
     CabalDepGraph.Graph
