@@ -18,6 +18,7 @@ module CabalDepGraph.Types
     ) where
 
 import Data.Text (Text)
+import qualified Data.Text as T
 
 newtype Rev = Rev Text
     deriving (Show, Eq, Ord)
@@ -37,10 +38,14 @@ mkRev = Rev
 unRev :: Rev -> Text
 unRev (Rev t) = t
 
--- | Stub: always returns Right regardless of input.
--- RED: tests expecting Left will fail.
+-- | Validate and construct a 'CommitSHA'.
+-- Accepts exactly 40 lowercase hex characters ([0-9a-f]).
 mkCommitSHA :: Text -> Either String CommitSHA
-mkCommitSHA t = Right (CommitSHA t)
+mkCommitSHA t
+    | T.length t == 40 && T.all isLowerHex t = Right (CommitSHA t)
+    | otherwise = Left "invalid CommitSHA: must be exactly 40 lowercase hex characters"
+  where
+    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 unCommitSHA :: CommitSHA -> Text
 unCommitSHA (CommitSHA t) = t
@@ -51,10 +56,9 @@ mkPackageName = PackageName
 unPackageName :: PackageName -> Text
 unPackageName (PackageName t) = t
 
--- | Stub: no clamping applied.
--- RED: test expecting clamp to 0 for negatives will fail.
+-- | Construct a 'ModuleCount', clamping any negative value to zero.
 mkModuleCount :: Int -> ModuleCount
-mkModuleCount = ModuleCount
+mkModuleCount n = ModuleCount (max 0 n)
 
 unModuleCount :: ModuleCount -> Int
 unModuleCount (ModuleCount n) = n
