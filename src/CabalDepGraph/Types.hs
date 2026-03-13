@@ -125,20 +125,18 @@ data PackageInfo = PackageInfo
     }
     deriving (Show, Eq)
 
-{- | RED stub: intentionally ignores piPath and piDependencies so
-preservation tests fail at runtime.
--}
+-- | Construct a 'PackageInfo', preserving all inputs exactly.
 mkPackageInfo ::
     PackageName ->
     FilePath ->
     Set PackageName ->
     ModuleCount ->
     PackageInfo
-mkPackageInfo name _path _deps mc =
+mkPackageInfo name path deps mc =
     PackageInfo
         { piName = name
-        , piPath = ""
-        , piDependencies = mempty
+        , piPath = path
+        , piDependencies = deps
         , piModuleCount = mc
         }
 
@@ -149,11 +147,11 @@ data ParseError = ParseError
     }
     deriving (Show, Eq)
 
--- | RED stub: intentionally ignores path so path-preservation test fails.
+-- | Construct a 'ParseError', preserving both path and message exactly.
 mkParseError :: FilePath -> Text -> ParseError
-mkParseError _path msg =
+mkParseError path msg =
     ParseError
-        { pePath = ""
+        { pePath = path
         , peMessage = msg
         }
 
