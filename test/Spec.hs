@@ -2751,36 +2751,71 @@ spec = describe "CabalDepGraph scaffold" $ do
                         [[mkPackageName "src-pkg", mkPackageName "tgt-pkg"]]
                         False
 
-        -- | cabal-graph-9mb.9.1: encodeJsonLine appends exactly one trailing newline.
-        it "encodeJsonLine: single object ends with exactly one newline" $ do
+            -- Golden JSONL bytes for single-record fixture (brVal):
+            --   {"count":2,"package":"foo","packages":["bar","baz"]}\n
+            -- cabal-graph-9mb.9.1: stable record ordering from upstream renderXxx.
+            goldenSingle :: BL.ByteString
+            goldenSingle = "{\"count\":2,\"package\":\"foo\",\"packages\":[\"bar\",\"baz\"]}\n"
+
+            -- Golden JSONL bytes for multi-record fixture [brVal, wdVal]:
+            --   {"count":2,"package":"foo","packages":["bar","baz"]}\n
+            --   {"paths":[["src-pkg","tgt-pkg"]],"source":"src-pkg","target":"tgt-pkg","truncated":false}\n
+            -- cabal-graph-9mb.9.1: order matches source list order.
+            goldenMulti :: BL.ByteString
+            goldenMulti =
+                "{\"count\":2,\"package\":\"foo\",\"packages\":[\"bar\",\"baz\"]}\n"
+                    <> "{\"paths\":[[\"src-pkg\",\"tgt-pkg\"]],\"source\":\"src-pkg\",\"target\":\"tgt-pkg\",\"truncated\":false}\n"
+
+        -- | cabal-graph-9mb.9.1-FR-001: encodeJsonLine emits exactly 1 non-empty line
+        -- ending with newline byte 0x0a, and the line decodes back to the source value.
+        -- RED: stub returns "" → all assertions fail (0 lines, empty, can't last, decode fails).
+        it "encodeJsonLine: exactly 1 non-empty line, last byte 0x0a, decodes to source value" $ do
             let encoded = encodeJsonLine brVal
-                -- splitLines keeps the newline behaviour visible:
-                -- there should be exactly one non-empty line followed by nothing.
                 lns = BLC8.lines encoded
-            -- stub returns "" so lines [] ≠ [...]
+            -- Exactly one line
             length lns `shouldBe` 1
-            -- The raw bytestring must end with '\n'
+            -- First line is non-empty
+            BL.null (head lns) `shouldBe` False
+            -- Decodes back to the source value
+            Aeson.decode (head lns) `shouldBe` Just brVal
+            -- Raw bytestring ends with '\n' (0x0a)
             BL.last encoded `shouldBe` 0x0a
 
-        -- | cabal-graph-9mb.9.1: encodeJsonLines emits one object per line in order.
-        it "encodeJsonLines: emits one JSON object per line in input order" $ do
-            let encoded = encodeJsonLines [brVal, wdVal]
-                -- split on newlines, drop trailing empty after final \n
-                rawLines = BLC8.lines encoded
-            length rawLines `shouldBe` 2
-
-        -- | cabal-graph-9mb.9.1: empty input produces empty bytestring.
-        it "encodeJsonLines []: yields empty ByteString" $ do
-            encodeJsonLines [] `shouldBe` BL.empty
-
-        -- | cabal-graph-9mb.9.1: each non-empty line decodes as valid JSON
-        -- matching the source values in order.
-        it "encodeJsonLines: each line decodes as a valid JSON Value matching source" $ do
+        -- | cabal-graph-9mb.9.1-FR-002: encodeJsonLines emits one line per value,
+        -- newline byte count equals value count, final byte is 0x0a for non-empty input,
+        -- and each line decodes to the corresponding source value in order.
+        -- RED: stub returns "" → all assertions fail.
+        it "encodeJsonLines: line count == value count, each decodes in order, final byte 0x0a" $ do
             let vals = [brVal, wdVal]
                 encoded = encodeJsonLines vals
                 lns = BLC8.lines encoded
-                decoded = map Aeson.decode lns :: [Maybe Value]
+            -- Line count equals record count
+            length lns `shouldBe` length vals
+            -- Each line decodes to the corresponding source value in insertion order
+            let decoded = map Aeson.decode lns :: [Maybe Value]
             decoded `shouldBe` map Just vals
+            -- Newline byte count equals number of values
+            let newlineCount = BL.length (BL.filter (== 0x0a) encoded)
+            newlineCount `shouldBe` fromIntegral (length vals)
+            -- Final byte is newline for non-empty input
+            BL.last encoded `shouldBe` 0x0a
+
+        -- | cabal-graph-9mb.9.1-FR-003: empty input produces empty bytestring.
+        -- This passes even on stub (stub returns ""), kept as boundary spec anchor.
+        it "encodeJsonLines []: yields empty ByteString" $ do
+            encodeJsonLines [] `shouldBe` BL.empty
+
+        -- | cabal-graph-9mb.9.1-FR-004: encodeJsonLine single-record exact golden bytes.
+        -- Inline golden literal: stable field order inherited from renderBlastRadiusResult.
+        -- RED: stub returns "" ≠ goldenSingle → fails.
+        it "encodeJsonLine: single-record golden bytes match inline literal" $ do
+            encodeJsonLine brVal `shouldBe` goldenSingle
+
+        -- | cabal-graph-9mb.9.1-FR-005: encodeJsonLines multi-record exact golden bytes.
+        -- Inline golden literal: brVal line then wdVal line, each terminated by \n.
+        -- RED: stub returns "" ≠ goldenMulti → fails.
+        it "encodeJsonLines: multi-record golden bytes match inline literal (order preserved)" $ do
+            encodeJsonLines [brVal, wdVal] `shouldBe` goldenMulti
 ------------------------------------------------------------------------
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
