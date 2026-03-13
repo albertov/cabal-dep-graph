@@ -42,6 +42,7 @@ import CabalDepGraph.Types (
     DeltaRange (..),
     EvolutionPoint (..),
     PackageInfo (..),
+    PackageName,
     ParseError (..),
     mkCommitSHA,
     mkModuleCount,
@@ -69,6 +70,8 @@ import Data.Time.Clock (UTCTime (..))
 import System.Directory (doesDirectoryExist, doesFileExist)
 import System.Process (readProcess)
 import Test.Hspec
+import Test.Hspec.QuickCheck (prop)
+import Test.QuickCheck qualified as QC
 import Prelude hiding (readFile)
 
 main :: IO ()
@@ -1943,6 +1946,118 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Left err ->
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show err
+
+    -- -----------------------------------------------------------------------
+    -- Property invariants
+    -- -----------------------------------------------------------------------
+    -- \| GRAPH_CONSTRUCTION-QA-002, BLAST_RADIUS-QA-001, DEPTH-QA-001,
+    -- \| HUB_SCORE-QA-001, WHY_DEPENDS-QA-001
+    describe "Property invariants" $ do
+        -- \| GRAPH_CONSTRUCTION-QA-002: every edge target is in the key set of unDepGraph.
+        prop "GRAPH_CONSTRUCTION-QA-002: edge targets are always internal package names" $
+            QC.forAll genDagFixture $ \(g, _names) ->
+                let adj = unDepGraph g
+                    keys = Map.keysSet adj
+                    allTargets = Set.unions (Map.elems adj)
+                 in allTargets `Set.isSubsetOf` keys
+
+        -- \| BLAST_RADIUS-QA-001: brCount == Set.size brPackages; queried node not in brPackages;
+        -- \| if incomingCount == 0 then blast radius is empty.
+        prop "BLAST_RADIUS-QA-001: blast radius count consistent and isolated node has empty radius" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \pkg ->
+                    case blastRadius g pkg of
+                        Left _ -> False
+                        Right result ->
+                            let countOk = brCount result == Set.size (brPackages result)
+                                notSelf = pkg `Set.notMember` brPackages result
+                                isolatedOk =
+                                    incomingCount g pkg /= 0
+                                        || Set.null (brPackages result)
+                             in countOk && notSelf && isolatedOk
+
+        -- \| DEPTH-QA-001: graphDepth result non-negative and <= node count - 1.
+        prop "DEPTH-QA-001: graph depth is non-negative and bounded by package count minus 1" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                let result = graphDepth g
+                    nodeCount = length names
+                    d = drDepth result
+                 in d >= 0 && d <= max 0 (nodeCount - 1)
+
+        -- \| HUB_SCORE-QA-001: hub score non-negative; if fanIn==0 || fanOut==0 then score==0.
+        prop "HUB_SCORE-QA-001: hub score non-negative and zero when fan-in or fan-out is zero" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \pkg ->
+                    case hubScore g pkg of
+                        Left _ -> False
+                        Right result ->
+                            let scoreNonNeg = hsScore result >= 0
+                                zeroWhenNoFan =
+                                    (hsFanIn result == 0 || hsFanOut result == 0)
+                                        `implies` (hsScore result == 0)
+                             in scoreNonNeg && zeroWhenNoFan
+
+        -- \| WHY_DEPENDS-QA-001: every returned path starts at src, ends at tgt, is simple;
+        -- \| for src==tgt, returns exactly [[src]].
+        prop "WHY_DEPENDS-QA-001: dependency paths are valid simple src->tgt paths" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \src ->
+                    QC.forAll (QC.elements names) $ \tgt ->
+                        case whyDepends g src tgt of
+                            Left _ -> False
+                            Right result ->
+                                let paths = wdPaths result
+                                    selfOk =
+                                        src /= tgt
+                                            || paths == [[src]]
+                                    pathsOk =
+                                        all
+                                            ( \p ->
+                                                not (null p)
+                                                    && head p == src
+                                                    && last p == tgt
+                                                    && isSimplePath p
+                                            )
+                                            (if src == tgt then [] else paths)
+                                 in selfOk && pathsOk
+
+------------------------------------------------------------------------
+-- Property-test helpers
+------------------------------------------------------------------------
+
+{- | Generate a random DAG fixture: a DepGraph plus the list of package names
+it contains.  Builds a DAG by only allowing edges from pkg_i to pkg_j where
+j > i, guaranteeing acyclicity.
+
+GRAPH_CONSTRUCTION-QA-002 / BLAST_RADIUS-QA-001 / DEPTH-QA-001 /
+HUB_SCORE-QA-001 / WHY_DEPENDS-QA-001
+-}
+genDagFixture :: QC.Gen (DepGraph, [PackageName])
+genDagFixture = do
+    n <- QC.chooseInt (1, 8)
+    let names = [mkPackageName ("pkg" <> T.pack (show i)) | i <- [1 .. n]]
+    depsPerNode <- traverse (\i -> QC.sublistOf (drop (i + 1) names)) [0 .. (n - 1)]
+    let infos = zipWith (\name deps -> mkPackageInfo name (T.unpack (unPackageName name) <> ".cabal") (Set.fromList deps) (mkModuleCount 1)) names depsPerNode
+    case buildGraph infos of
+        Right g -> pure (g, names)
+        Left _ -> genDagFixture
+
+-- | Count the number of packages in the graph that directly depend on @target@.
+incomingCount :: DepGraph -> PackageName -> Int
+incomingCount g target =
+    length [() | deps <- Map.elems (unDepGraph g), target `Set.member` deps]
+
+-- | Check that a path visits no package more than once.
+isSimplePath :: [PackageName] -> Bool
+isSimplePath path = length path == Set.size (Set.fromList path)
+
+-- | Logical implication helper for property assertions.
+implies :: Bool -> Bool -> Bool
+implies p q = not p || q
+
+------------------------------------------------------------------------
+-- Label helpers for sum-type exhaustiveness tests
+------------------------------------------------------------------------
 
 deltaRangeLabel :: DeltaRange -> String
 deltaRangeLabel DefaultDelta = "DefaultDelta"
