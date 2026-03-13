@@ -1,6 +1,8 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
+import CabalDepGraph.Git (GitOps (..), mkGitOps)
+import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -40,9 +42,11 @@ import CabalDepGraph.Types (
     mkParseError,
     mkRev,
     unModuleCount,
+    unRev,
  )
 import Control.Exception (evaluate)
 import Control.Monad (forM_)
+import Data.ByteString qualified as BS
 import Data.Either (isLeft, isRight)
 import Data.Set qualified as Set
 import Data.Text qualified as T
@@ -501,6 +505,27 @@ spec = describe "CabalDepGraph scaffold" $ do
                     tgt = mkPackageName "tgt"
                     result = mkWhyDependsResult src tgt [] True
                  in wdTruncated result `shouldBe` True
+
+    describe "CabalDepGraph.Git" $ do
+        -- | GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree.
+        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        it "listFiles HEAD includes cabal-dep-graph.cabal" $ do
+            files <- listFiles mkGitOps (mkRev "HEAD")
+            files `shouldContain` ["cabal-dep-graph.cabal"]
+
+        -- | GRAPH_CONSTRUCTION-FR-002: read file contents via git show.
+        -- | GRAPH_CONSTRUCTION-SC-004: discovered file at HEAD can be read via git show HEAD:<path>.
+        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        it "readFile HEAD cabal-dep-graph.cabal contains package name bytes" $ do
+            bytes <- Git.readFile mkGitOps (mkRev "HEAD") "cabal-dep-graph.cabal"
+            let needle = "name:          cabal-dep-graph"
+            BS.isInfixOf needle bytes `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-SC-005: discovered file at rev abc123 can be read via git show abc123:<path>.
+        -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
+        it "mergeBase HEAD HEAD returns non-empty rev" $ do
+            rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
+            T.null (unRev rev) `shouldBe` False
 
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via
