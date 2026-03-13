@@ -15,6 +15,9 @@ import CabalDepGraph.Output.Json (
     renderRippleReportResult,
     renderWhyDependsResult,
  )
+import CabalDepGraph.Output.Html (
+    renderRippleReportHtml,
+ )
 import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
 import CabalDepGraph.Output.Terminal (
     renderBlastRadiusTerminal,
@@ -3104,7 +3107,155 @@ spec = describe "CabalDepGraph scaffold" $ do
                         T.isInfixOf "┌" result `shouldBe` True
                         T.isInfixOf "│" result `shouldBe` True
 
-------------------------------------------------------------------------
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Output.Html RED tests  (cabal-graph-9mb.7.1)
+    -- -----------------------------------------------------------------------
+    -- | OUTPUT_MODES-FR-004: The CLI SHALL support --html mode that emits
+    -- self-contained HTML markup for each command.
+    -- | OUTPUT_MODES-FR-005: The ripple-report HTML SHALL include accessible
+    -- table semantics and labelling.
+    -- | Bead requirement: escaping prevents XSS-style raw injection in dynamic values.
+    -- | OUTPUT_MODES-SC-017: deterministic rendering.
+    describe "CabalDepGraph.Output.Html" $ do
+        -- ----------------------------------------------------------------
+        -- A) XSS guard: unsafe dynamic content is HTML-escaped
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-004: escapes unsafe dynamic content (XSS guard)
+        -- Fixture: package name containing HTML injection payload and a
+        -- dependent whose name contains & (ampersand).
+        -- Expected: raw strings must NOT appear in output; escaped forms must.
+        -- STUB: renderRippleReportHtml _ = "" → empty string contains neither
+        -- raw nor escaped form → the "does not contain raw" assertions pass
+        -- accidentally, but the "does contain escaped" assertions FAIL.
+        describe "OUTPUT_MODES-FR-004: escapes unsafe dynamic content (XSS guard)" $ do
+            let xssPkg = "<img src=x onerror=alert(1)>"
+                ampPkg = "safe&pkg"
+                xssRow =
+                    RippleReportRow
+                        { rrName = mkPackageName (T.pack xssPkg)
+                        , rrRippleScore = mkRippleScore 5
+                        , rrBlastRadius = 1
+                        , rrModules = mkModuleCount 1
+                        , rrFanIn = 1
+                        , rrFanOut = 0
+                        }
+                ampRow =
+                    RippleReportRow
+                        { rrName = mkPackageName (T.pack ampPkg)
+                        , rrRippleScore = mkRippleScore 3
+                        , rrBlastRadius = 1
+                        , rrModules = mkModuleCount 1
+                        , rrFanIn = 0
+                        , rrFanOut = 1
+                        }
+                xssSummary =
+                    ReportSummary
+                        { rsTotalPackages = 2
+                        , rsTotalEdges = 1
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 8
+                        }
+                xssFixture = mkRippleReportResult xssSummary [xssRow, ampRow]
+                xssHtml = renderRippleReportHtml xssFixture
+
+            -- | OUTPUT_MODES-FR-004: raw <img ...> injection payload must NOT appear
+            -- STUB: returns "" → "" does not contain raw payload → PASSES accidentally.
+            -- This anchors the negative constraint; the positive escaped assertions
+            -- are what force RED failure on the stub.
+            it "OUTPUT_MODES-FR-004: does NOT include raw '<img src=x onerror=alert(1)>'" $
+                T.isInfixOf (T.pack xssPkg) xssHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: raw & in package name must NOT appear unescaped
+            -- STUB: returns "" → passes accidentally.
+            it "OUTPUT_MODES-FR-004: does NOT include raw 'safe&pkg' (unescaped ampersand)" $
+                T.isInfixOf (T.pack ampPkg) xssHtml `shouldBe` False
+
+            -- | OUTPUT_MODES-FR-004: escaped form of XSS payload must be present
+            -- STUB: returns "" → "" does not contain escaped form → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: includes escaped '&lt;img src=x onerror=alert(1)&gt;'" $
+                T.isInfixOf "&lt;img src=x onerror=alert(1)&gt;" xssHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-004: ampersand must be escaped as &amp;
+            -- STUB: returns "" → "" does not contain "safe&amp;pkg" → FAILS (RED).
+            it "OUTPUT_MODES-FR-004: includes escaped 'safe&amp;pkg'" $
+                T.isInfixOf "safe&amp;pkg" xssHtml `shouldBe` True
+
+        -- ----------------------------------------------------------------
+        -- B) Accessible table semantics for ripple report
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-005: includes accessible table semantics/labels
+        -- Fixture: 1-row ripple report.
+        -- Expected HTML includes: <table, <th scope="col", aria-label=
+        -- STUB: renderRippleReportHtml _ = "" → empty string contains none
+        -- of the required accessibility attributes → ALL assertions FAIL (RED).
+        describe "OUTPUT_MODES-FR-005: includes accessible table semantics/labels" $ do
+            let a11yRow =
+                    RippleReportRow
+                        { rrName = mkPackageName "core-lib"
+                        , rrRippleScore = mkRippleScore 7
+                        , rrBlastRadius = 2
+                        , rrModules = mkModuleCount 3
+                        , rrFanIn = 1
+                        , rrFanOut = 2
+                        }
+                a11ySummary =
+                    ReportSummary
+                        { rsTotalPackages = 1
+                        , rsTotalEdges = 2
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 7
+                        }
+                a11yFixture = mkRippleReportResult a11ySummary [a11yRow]
+                a11yHtml = renderRippleReportHtml a11yFixture
+
+            -- | OUTPUT_MODES-FR-005: HTML must contain a <table element
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005: HTML contains '<table'" $
+                T.isInfixOf "<table" a11yHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005: column headers must carry scope="col" for screen-readers
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005: HTML contains '<th scope=\"col\"' for column headers" $
+                T.isInfixOf "<th scope=\"col\"" a11yHtml `shouldBe` True
+
+            -- | OUTPUT_MODES-FR-005: table or containing element must carry aria-label
+            -- STUB: returns "" → FAILS (RED).
+            it "OUTPUT_MODES-FR-005: HTML contains 'aria-label=' attribute" $
+                T.isInfixOf "aria-label=" a11yHtml `shouldBe` True
+
+        -- ----------------------------------------------------------------
+        -- C) Determinism: same input renders byte-identical output
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-SC-017: renderRippleReportHtml is deterministic (byte-identical)
+        -- Two calls with the same fixture must produce identical Text.
+        -- STUB: renderRippleReportHtml _ = "" → both calls return "" → "" == "" → PASSES.
+        -- This is an intentional boundary anchor that verifies the determinism invariant
+        -- holds even on the stub; the implementation must preserve this property.
+        describe "OUTPUT_MODES-SC-017: renderRippleReportHtml is deterministic (byte-identical)" $ do
+            let detRow =
+                    RippleReportRow
+                        { rrName = mkPackageName "alpha"
+                        , rrRippleScore = mkRippleScore 9
+                        , rrBlastRadius = 3
+                        , rrModules = mkModuleCount 5
+                        , rrFanIn = 2
+                        , rrFanOut = 1
+                        }
+                detSummary =
+                    ReportSummary
+                        { rsTotalPackages = 1
+                        , rsTotalEdges = 3
+                        , rsGraphDepth = 2
+                        , rsTotalRipple = mkRippleScore 9
+                        }
+                detFixture = mkRippleReportResult detSummary [detRow]
+
+            it "OUTPUT_MODES-SC-017: same fixture rendered twice gives byte-identical Text" $
+                renderRippleReportHtml detFixture
+                    `shouldBe` renderRippleReportHtml detFixture
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
 it contains.  Builds a DAG by only allowing edges from pkg_i to pkg_j where

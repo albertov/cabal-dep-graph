@@ -25,6 +25,7 @@ library
     CabalDepGraph.CabalParser
     CabalDepGraph.Git
     CabalDepGraph.Graph
+    CabalDepGraph.Output.Html
     CabalDepGraph.Output.Json
     CabalDepGraph.Output.JsonLines
     CabalDepGraph.Output.Terminal
