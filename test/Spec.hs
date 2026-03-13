@@ -3,7 +3,7 @@ module Main (main) where
 import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
-import CabalDepGraph.Cli (CliOptions (..), parseCliArgs)
+import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
@@ -3615,17 +3615,33 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- CabalDepGraph.Cli RED tests
     -- -----------------------------------------------------------------------
     describe "CabalDepGraph.Cli" $ do
-        -- | DELTA_MODE-SC-001: blast-radius command accepts --delta flag
-        -- STUB: parseCliArgs always returns Left (GitError "TODO") → isRight fails.
-        it "DELTA_MODE-SC-001: blast-radius core-types --delta parses successfully" $
-            parseCliArgs ["blast-radius", "core-types", "--delta"]
-                `shouldSatisfy` isRight
+        -- | DELTA_MODE-SC-001: blast-radius command accepts --delta flag; exact payload check.
+        -- STUB: parseCliArgs always returns Left (GitError "TODO") → Right check fails.
+        it "DELTA_MODE-SC-001: blast-radius core-types --delta parses to CmdBlastRadius+DefaultDelta" $ do
+            let result = parseCliArgs ["blast-radius", "core-types", "--delta"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right opts -> do
+                    -- Exact command payload: CmdBlastRadius (mkPackageName "core-types")
+                    cliCommand opts `shouldBe` CmdBlastRadius (mkPackageName "core-types")
+                    -- Exact delta payload: Just DefaultDelta
+                    cliDelta opts `shouldBe` Just DefaultDelta
 
-        -- | DELTA_MODE-SC-002: ripple-report command accepts --delta flag
-        -- STUB: parseCliArgs always returns Left → isRight fails.
-        it "DELTA_MODE-SC-002: ripple-report --delta parses successfully" $
-            parseCliArgs ["ripple-report", "--delta"]
-                `shouldSatisfy` isRight
+        -- | DELTA_MODE-SC-002: ripple-report command accepts --delta flag; exact payload check.
+        -- STUB: parseCliArgs always returns Left → Right check fails.
+        it "DELTA_MODE-SC-002: ripple-report --delta parses to CmdRippleReport+DefaultDelta" $ do
+            let result = parseCliArgs ["ripple-report", "--delta"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right opts -> do
+                    -- Exact command payload: CmdRippleReport
+                    cliCommand opts `shouldBe` CmdRippleReport
+                    -- Exact delta payload: Just DefaultDelta
+                    cliDelta opts `shouldBe` Just DefaultDelta
 
         -- | DELTA_MODE-SC-003: bare --delta parses as DefaultDelta form
         -- STUB: parseCliArgs always returns Left → both isRight and value check fail.
@@ -3667,29 +3683,34 @@ spec = describe "CabalDepGraph scaffold" $ do
                         `shouldBe` Just (ExplicitRange (mkRev "main~30") (mkRev "main"))
                 Left _ -> expectationFailure "expected Right"
 
-        -- | OUTPUT_MODES-SC-016: --json and --html together are invalid
-        -- STUB: parseCliArgs always returns Left; but we need isLeft for this test.
-        -- The stub returns Left for the wrong reason (GitError "TODO") not
-        -- MutuallyExclusiveFlags — so we check the error constructor.
-        -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → assertion fails.
-        it "OUTPUT_MODES-SC-016: --json and --html together are rejected as mutually exclusive" $ do
+        -- | OUTPUT_MODES-SC-016: --json and --html together are invalid; exact flag payload check.
+        -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → constructor check fails.
+        -- Tightened: assert exact conflicting flag names "--json" and "--html" in payload.
+        it "OUTPUT_MODES-SC-016: --json and --html together are rejected with exact MutuallyExclusiveFlags payload" $ do
             let result = parseCliArgs ["ripple-report", "--json", "--html"]
             case result of
-                Left (MutuallyExclusiveFlags _ _) -> pure () -- correct error
+                Left (MutuallyExclusiveFlags flagA flagB) ->
+                    -- Exact payload: the two conflicting flag strings
+                    Set.fromList [flagA, flagB]
+                        `shouldBe` Set.fromList ["--json", "--html"]
                 Left other ->
                     expectationFailure $
                         "expected MutuallyExclusiveFlags but got: " <> show other
                 Right _ ->
                     expectationFailure "expected Left MutuallyExclusiveFlags but got Right"
 
-        -- | EVOLUTION_MODE-SC-010: --evolution=... and --delta together are invalid
-        -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → assertion fails.
-        it "EVOLUTION_MODE-SC-010: --evolution and --delta together are rejected as mutually exclusive" $ do
+        -- | EVOLUTION_MODE-SC-010: --evolution and --delta together are invalid; exact flag payload check.
+        -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → constructor check fails.
+        -- Tightened: assert exact conflicting flag names "--evolution" and "--delta" in payload.
+        it "EVOLUTION_MODE-SC-010: --evolution and --delta together are rejected with exact MutuallyExclusiveFlags payload" $ do
             let result =
                     parseCliArgs
                         ["ripple-report", "--delta", "--evolution=v1.0..v2.0"]
             case result of
-                Left (MutuallyExclusiveFlags _ _) -> pure () -- correct error
+                Left (MutuallyExclusiveFlags flagA flagB) ->
+                    -- Exact payload: the two conflicting flag strings
+                    Set.fromList [flagA, flagB]
+                        `shouldBe` Set.fromList ["--evolution", "--delta"]
                 Left other ->
                     expectationFailure $
                         "expected MutuallyExclusiveFlags but got: " <> show other
