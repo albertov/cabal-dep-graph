@@ -1531,9 +1531,10 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- | WHY_DEPENDS-SC-002: two distinct transitive paths through a diamond.
         -- diamond-root → diamond-left → diamond-core  AND
         -- diamond-root → diamond-right → diamond-core
-        -- Both paths must appear in wdPaths (order-insensitive via Set comparison).
-        -- STUB: returns [] paths → both path assertions fail.
-        it "WHY_DEPENDS-SC-002: diamond root→core has both [root,left,core] and [root,right,core]" $
+        -- Exact set equality: wdPaths must contain EXACTLY these two paths and no others.
+        -- Cardinality assertion: exactly 2 distinct paths.
+        -- STUB: returns [] paths → both exact-equality and cardinality assertions fail.
+        it "WHY_DEPENDS-SC-002: diamond root→core paths are exactly {[root,left,core],[root,right,core]} (cardinality=2)" $
             case buildGraph diamondPackages of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
@@ -1543,20 +1544,21 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 "expected Right but got Left: " <> show err
                         Right result -> do
                             let paths = Set.fromList (wdPaths result)
-                            Set.member
-                                [ mkPackageName "diamond-root"
-                                , mkPackageName "diamond-left"
-                                , mkPackageName "diamond-core"
-                                ]
-                                paths
-                                `shouldBe` True
-                            Set.member
-                                [ mkPackageName "diamond-root"
-                                , mkPackageName "diamond-right"
-                                , mkPackageName "diamond-core"
-                                ]
-                                paths
-                                `shouldBe` True
+                            let expectedPaths =
+                                    Set.fromList
+                                        [ [ mkPackageName "diamond-root"
+                                          , mkPackageName "diamond-left"
+                                          , mkPackageName "diamond-core"
+                                          ]
+                                        , [ mkPackageName "diamond-root"
+                                          , mkPackageName "diamond-right"
+                                          , mkPackageName "diamond-core"
+                                          ]
+                                        ]
+                            -- Exact set equality: no missing paths, no extra paths.
+                            paths `shouldBe` expectedPaths
+                            -- Cardinality: exactly 2 distinct paths.
+                            Set.size paths `shouldBe` 2
 
         -- | WHY_DEPENDS-SC-003: no dependency relationship → empty paths [].
         -- chain-d has no path to chain-a (dependency direction is reversed).
