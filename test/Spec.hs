@@ -12,6 +12,7 @@ import CabalDepGraph.Output.Types (
     OutputFormat (..),
  )
 import CabalDepGraph.Query.BlastRadius (blastRadius)
+import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
@@ -1613,6 +1614,100 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g ->
                     case whyDepends g (mkPackageName "no-such-pkg") (mkPackageName "chain-b") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg _) ->
+                            pkg `shouldBe` mkPackageName "no-such-pkg"
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.Depth RED tests
+    -- -----------------------------------------------------------------------
+    -- \| DEPTH-FR-001 / DEPTH-FR-002 / DEPTH-SC-001 / DEPTH-SC-002 / DEPTH-EDGE-001
+    describe "CabalDepGraph.Query.Depth" $ do
+        -- Shared in-memory PackageInfo helpers (no file I/O required).
+        -- Chain topology: a → b → c → d
+        let mkPI'' name deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount 0)
+
+            piA = mkPI'' "a" ["b"]
+            piB = mkPI'' "b" ["c"]
+            piC = mkPI'' "c" ["d"]
+            piD = mkPI'' "d" []
+
+            chainPkgs = [piA, piB, piC, piD]
+
+            -- Graph with a->b->c->d AND a->d (diamond shortcut)
+            piADiamond = mkPI'' "a" ["b", "d"]
+            diamondChainPkgs = [piADiamond, piB, piC, piD]
+
+        -- \| DEPTH-SC-001: chain a->b->c->d reports depth 3 and critical path [a,b,c,d].
+        -- STUB: returns mkDepthResult [] → drDepth=0, drCriticalPath=[] → both assertions fail.
+        it "DEPTH-SC-001: chain a->b->c->d reports depth 3 and critical path [a,b,c,d]" $
+            case buildGraph chainPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let result = graphDepth g
+                    drDepth result `shouldBe` 3
+                    drCriticalPath result
+                        `shouldBe` map mkPackageName ["a", "b", "c", "d"]
+
+        -- \| DEPTH-SC-002: in graph with a->b->c->d and a->d, the longest path
+        -- is still [a,b,c,d] with depth 3 (not the shortcut a->d with depth 1).
+        -- STUB: returns mkDepthResult [] → drDepth=0 → fails.
+        it "DEPTH-SC-002: graph with a->b->c->d and a->d reports depth 3 path [a,b,c,d]" $
+            case buildGraph diamondChainPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let result = graphDepth g
+                    drDepth result `shouldBe` 3
+                    drCriticalPath result
+                        `shouldBe` map mkPackageName ["a", "b", "c", "d"]
+
+        -- \| DEPTH-FR-002: package-specific depth for source package a in chain
+        -- a->b->c->d reports depth 3 and critical path [a,b,c,d].
+        -- STUB: returns Right (mkDepthResult []) → drDepth=0 → fails.
+        it "DEPTH-FR-002: packageDepth a in chain a->b->c->d reports depth 3 path [a,b,c,d]" $
+            case buildGraph chainPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case packageDepth g (mkPackageName "a") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            drDepth result `shouldBe` 3
+                            drCriticalPath result
+                                `shouldBe` map mkPackageName ["a", "b", "c", "d"]
+
+        -- \| DEPTH-EDGE-001: single package with no deps reports depth 0 and path [pkg].
+        -- STUB: returns Right (mkDepthResult []) → drCriticalPath=[] ≠ [d] → fails.
+        it "DEPTH-EDGE-001: single package d with no deps has depth 0 and path [d]" $
+            case buildGraph [piD] of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case packageDepth g (mkPackageName "d") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            drDepth result `shouldBe` 0
+                            drCriticalPath result `shouldBe` [mkPackageName "d"]
+
+        -- \| Unknown package returns Left UnknownPackage.
+        -- STUB: returns Right (mkDepthResult []) → Right ≠ Left → fails.
+        it "packageDepth returns Left UnknownPackage for unknown package" $
+            case buildGraph chainPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case packageDepth g (mkPackageName "no-such-pkg") of
                         Right _ ->
                             expectationFailure
                                 "expected Left UnknownPackage but got Right"
