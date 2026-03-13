@@ -198,7 +198,7 @@ outputFormatLabel Html         = "Html"
 
 appErrorLabel :: AppError -> String
 appErrorLabel (UnknownPackage _ _)       = "UnknownPackage"
-appErrorLabel (DuplicatePackage _ _ _)   = "DuplicatePackage"
+appErrorLabel DuplicatePackage {}         = "DuplicatePackage"
 appErrorLabel (CabalParseError _ _)      = "CabalParseError"
 appErrorLabel (GitError _)               = "GitError"
 appErrorLabel (InvalidRevision _ _)      = "InvalidRevision"
@@ -210,6 +210,7 @@ appErrorLabel (EvolutionNotSupported _)  = "EvolutionNotSupported"
 -- | Sample EvolutionPoint for functor law tests.
 sampleEP :: EvolutionPoint Int
 sampleEP =
-    let Right sha = mkCommitSHA "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+    let sha = either (error "impossible: hardcoded valid SHA") id
+                (mkCommitSHA "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")
         epoch = UTCTime (fromGregorian 2024 1 1) 0
     in  EvolutionPoint sha epoch 42

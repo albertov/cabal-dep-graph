@@ -1,0 +1,7 @@
+# hlint configuration for cabal-graph
+- ignore:
+    name: "Functor law"
+    within: "Main"
+    # The functor-law tests in test/Spec.hs intentionally write `fmap id` and
+    # `fmap g . fmap f` to make the laws explicit and verifiable at runtime.
+    # Suppressing the hint preserves pedagogical intent without changing behaviour.
