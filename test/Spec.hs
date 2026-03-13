@@ -198,6 +198,63 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right info ->
                     unModuleCount (piModuleCount info) `shouldBe` 0
 
+        -- | GRAPH_CONSTRUCTION-FR-004: executable + sublibrary + benchmark deps
+        -- must all be collected, not just library deps.
+        --
+        -- Synthetic multi-component cabal file (in-memory, no file I/O):
+        --   library          → base, text
+        --   library internal → base, bytestring         (sublibrary)
+        --   executable myexe → base, multi-comp, optparse-applicative
+        --   test-suite mytest→ base, multi-comp, hspec
+        --   benchmark mybench→ base, multi-comp, criterion
+        --   conditional (flag profiling): deepseq         (SC-009 style)
+        --
+        -- RED: stub returns Set.empty → all dep assertions fail.
+        it "GRAPH_CONSTRUCTION-FR-004: multi-component synthetic cabal collects lib+exe+sublib+bench deps" $ do
+            let cabalBytes = multiComponentCabalBytes
+            case parseCabalFile "synthetic/multi-comp.cabal" cabalBytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info -> do
+                    let deps = piDependencies info
+                    -- library deps
+                    Set.member (mkPackageName "base") deps `shouldBe` True
+                    Set.member (mkPackageName "text") deps `shouldBe` True
+                    -- sublibrary deps (internal library component)
+                    Set.member (mkPackageName "bytestring") deps `shouldBe` True
+                    -- executable deps
+                    Set.member (mkPackageName "optparse-applicative") deps `shouldBe` True
+                    -- test-suite deps
+                    Set.member (mkPackageName "hspec") deps `shouldBe` True
+                    -- benchmark deps
+                    Set.member (mkPackageName "criterion") deps `shouldBe` True
+                    -- conditional dep (flag-gated, SC-009 style)
+                    Set.member (mkPackageName "deepseq") deps `shouldBe` True
+
+        -- | GRAPH_CONSTRUCTION-FR-006: module count = sum of exposed-modules +
+        -- other-modules across ALL components (library, sublibrary, executable,
+        -- test-suite, benchmark).
+        --
+        -- Synthetic multi-component breakdown:
+        --   library          exposed-modules: MultiComp.A, MultiComp.B         → 2
+        --                    other-modules:   MultiComp.Internal                → 1
+        --   library internal exposed-modules: MultiComp.Sub                     → 1
+        --   executable myexe main-is counts as 0 (not in exposed/other-modules)
+        --   test-suite mytest other-modules: MultiComp.TestHelper               → 1
+        --   benchmark mybench (no exposed/other-modules)                        → 0
+        --   Total: 2 + 1 + 1 + 1 = 5
+        --
+        -- RED: stub returns mkModuleCount 0 → assertion fails.
+        it "GRAPH_CONSTRUCTION-FR-006: multi-component module count sums all components (expected 5)" $ do
+            let cabalBytes = multiComponentCabalBytes
+            case parseCabalFile "synthetic/multi-comp.cabal" cabalBytes of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show (peMessage err)
+                Right info ->
+                    unModuleCount (piModuleCount info) `shouldBe` 5
+
     describe "CabalDepGraph.Types" $ do
         describe "mkCommitSHA" $ do
             -- cabal-graph-9mb.8.1: mkCommitSHA validates exactly 40 lowercase hex chars
@@ -821,3 +878,87 @@ mkSampleRow name score =
         , rrFanIn = 0
         , rrFanOut = 0
         }
+
+-- | Synthetic multi-component cabal bytestring used by FR-004 and FR-006 tests.
+--
+-- Components and their declared modules (for FR-006 total = 5):
+--   library          exposed: MultiComp.A, MultiComp.B  other: MultiComp.Internal  → 3
+--   library internal exposed: MultiComp.Sub                                         → 1
+--   executable myexe (no exposed/other-modules — main-is only)                      → 0
+--   test-suite mytest other: MultiComp.TestHelper                                   → 1
+--   benchmark mybench (no exposed/other-modules)                                    → 0
+--   Total: 3 + 1 + 0 + 1 + 0 = 5
+--
+-- Dependencies across all components (for FR-004):
+--   base, text (library); bytestring (sublibrary); optparse-applicative (exe);
+--   hspec (test-suite); criterion (benchmark); deepseq (conditional flag-gated).
+multiComponentCabalBytes :: BS.ByteString
+multiComponentCabalBytes =
+    BC8.pack $
+        unlines
+            [ "cabal-version: 3.0"
+            , "name:          multi-comp"
+            , "version:       0.1.0.0"
+            , "build-type:    Simple"
+            , ""
+            , "flag profiling"
+            , "  description: Enable profiling helpers"
+            , "  default:     False"
+            , "  manual:      True"
+            , ""
+            , "-- Main library component"
+            , "library"
+            , "  exposed-modules:"
+            , "      MultiComp.A"
+            , "    , MultiComp.B"
+            , "  other-modules:"
+            , "      MultiComp.Internal"
+            , "  build-depends:"
+            , "      base >=4.17 && <5"
+            , "    , text >=2.0  && <3"
+            , "  if flag(profiling)"
+            , "    build-depends: deepseq >=1.4 && <2"
+            , "  default-language: GHC2021"
+            , ""
+            , "-- Sublibrary (internal library component)"
+            , "library internal"
+            , "  visibility:      private"
+            , "  exposed-modules: MultiComp.Sub"
+            , "  build-depends:"
+            , "      base        >=4.17 && <5"
+            , "    , bytestring  >=0.11 && <1"
+            , "  default-language: GHC2021"
+            , ""
+            , "-- Executable component"
+            , "executable myexe"
+            , "  main-is:          Main.hs"
+            , "  hs-source-dirs:   app"
+            , "  build-depends:"
+            , "      base                  >=4.17 && <5"
+            , "    , multi-comp"
+            , "    , optparse-applicative  >=0.17 && <1"
+            , "  default-language: GHC2021"
+            , ""
+            , "-- Test-suite component"
+            , "test-suite mytest"
+            , "  type:             exitcode-stdio-1.0"
+            , "  main-is:          Spec.hs"
+            , "  hs-source-dirs:   test"
+            , "  other-modules:    MultiComp.TestHelper"
+            , "  build-depends:"
+            , "      base       >=4.17 && <5"
+            , "    , multi-comp"
+            , "    , hspec      >=2.10 && <3"
+            , "  default-language: GHC2021"
+            , ""
+            , "-- Benchmark component"
+            , "benchmark mybench"
+            , "  type:             exitcode-stdio-1.0"
+            , "  main-is:          Bench.hs"
+            , "  hs-source-dirs:   bench"
+            , "  build-depends:"
+            , "      base       >=4.17 && <5"
+            , "    , multi-comp"
+            , "    , criterion  >=1.6  && <2"
+            , "  default-language: GHC2021"
+            ]
