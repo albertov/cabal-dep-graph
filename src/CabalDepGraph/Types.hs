@@ -17,6 +17,7 @@ module CabalDepGraph.Types
     , unModuleCount
     ) where
 
+import Data.Char (isDigit)
 import Data.Text (Text)
 import qualified Data.Text as T
 
@@ -45,7 +46,7 @@ mkCommitSHA t
     | T.length t == 40 && T.all isLowerHex t = Right (CommitSHA t)
     | otherwise = Left "invalid CommitSHA: must be exactly 40 lowercase hex characters"
   where
-    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    isLowerHex c = isDigit c || (c >= 'a' && c <= 'f')
 
 unCommitSHA :: CommitSHA -> Text
 unCommitSHA (CommitSHA t) = t
