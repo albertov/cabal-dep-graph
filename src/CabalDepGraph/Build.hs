@@ -21,9 +21,10 @@ module CabalDepGraph.Build (
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph, buildGraph)
-import CabalDepGraph.Types (AppError (..), PackageInfo, ParseError, Rev, peMessage, pePath)
+import CabalDepGraph.Types (AppError (..), PackageInfo, ParseError, Rev)
+import Data.Either (partitionEithers)
 import Data.List (isSuffixOf)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.Text as T
 import Prelude hiding (readFile)
 
@@ -63,9 +64,10 @@ data GraphBuildResult = GraphBuildResult
     , gbrCabalPaths :: ![FilePath]
     -- ^ The .cabal paths discovered at the given revision.
     , gbrParseReport :: !ParseReport
-    -- ^ Summary of parse outcomes across all discovered .cabal files.
-    -- 'ParseClean' when all files parsed successfully;
-    -- 'ParseWithErrors' when one or more files failed to parse.
+    {- ^ Summary of parse outcomes across all discovered .cabal files.
+    'ParseClean' when all files parsed successfully;
+    'ParseWithErrors' when one or more files failed to parse.
+    -}
     }
     deriving (Show, Eq)
 
@@ -79,18 +81,15 @@ read each one, parse it, and build a dependency graph.
 The @e@ type parameter is the error type produced by the underlying
 git operations (e.g. @GitMockError@ in tests, @Text@ in production).
 
-Returns @Left AppError@ on the first failure encountered:
-  * @CabalParseError path msg@ when a .cabal file fails to parse.
+Returns @Left AppError@ only on fatal failures:
   * @DuplicatePackage name p1 p2@ when two packages share a name.
-  * @GitError msg@ when a git operation fails.
+  * @GitError msg@ when a git read operation fails.
 
-NOTE: The 'gbrParseReport' field is always 'ParseClean' in the current
-implementation (fail-fast on parse error via 'mapM'). Continue-on-error
-behaviour (GRAPH_CONSTRUCTION-SC-007) is not yet implemented; tests for
-it will fail at RED.
+Parse failures are non-fatal: they are collected into 'ParseWithErrors'
+in 'gbrParseReport', and processing continues for the remaining files.
 
-GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002
-GRAPH_CONSTRUCTION-SC-004 / GRAPH_CONSTRUCTION-SC-005
+GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002 / GRAPH_CONSTRUCTION-FR-003
+GRAPH_CONSTRUCTION-SC-004 / GRAPH_CONSTRUCTION-SC-005 / GRAPH_CONSTRUCTION-SC-007
 -}
 buildGraphAtRev ::
     (Show e) =>
@@ -102,34 +101,39 @@ buildGraphAtRev ops rev = do
     allFiles <-
         mapLeft (GitError . T.pack . show) $
             listFiles ops rev
-    -- FR-001: filter to .cabal paths in Haskell
+    -- FR-001: filter to .cabal paths
     let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
-    -- FR-002: read and parse each discovered cabal file (fail-fast; SC-007 not yet implemented)
-    pkgs <- mapM (readAndParse ops rev) cabalPaths
-    -- Build the dependency graph from all parsed packages
+    -- FR-002 / FR-003 / SC-007: read and parse each file; git failures remain fatal,
+    -- parse failures are accumulated and do not abort the pipeline
+    results <- mapM (readAndParse ops rev) cabalPaths
+    let (parseErrors, pkgs) = partitionEithers results
+    -- Build the dependency graph from successfully parsed packages
     graph <- buildGraph pkgs
-    -- ParseClean stub: continue-on-error (FR-003/SC-007) not yet implemented
-    pure (GraphBuildResult graph cabalPaths ParseClean)
+    -- FR-003 / SC-007: report any parse errors without failing
+    let report = case parseErrors of
+            [] -> ParseClean
+            e : es -> ParseWithErrors (e :| es)
+    pure (GraphBuildResult graph cabalPaths report)
 
-{- | Read a single .cabal file at the given revision and parse it.
+{- | Read a single .cabal file at the given revision and attempt to parse it.
 
-Returns @Left (GitError ...)@ if the read fails, or
-@Left (CabalParseError path msg)@ if parsing fails.
+Returns @Left (GitError ...)@ (fatal) if the git read fails.
+Returns @Right (Left ParseError)@ (non-fatal) if parsing fails.
+Returns @Right (Right PackageInfo)@ on success.
 
-GRAPH_CONSTRUCTION-FR-002
+GRAPH_CONSTRUCTION-FR-002 / GRAPH_CONSTRUCTION-FR-003
 -}
 readAndParse ::
     (Show e) =>
     GitOps (Either e) ->
     Rev ->
     FilePath ->
-    Either AppError PackageInfo
+    Either AppError (Either ParseError PackageInfo)
 readAndParse ops rev path = do
     bytes <-
         mapLeft (GitError . T.pack . show) $
             readFile ops rev path
-    mapLeft (\pe -> CabalParseError (pePath pe) (peMessage pe)) $
-        parseCabalFile path bytes
+    pure (parseCabalFile path bytes)
 
 ------------------------------------------------------------------------
 -- Helpers
