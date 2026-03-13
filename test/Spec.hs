@@ -67,10 +67,11 @@ import Control.Monad (forM_)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Key qualified as Key
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
-import Data.List (isSuffixOf, sortBy)
+import Data.List (isSuffixOf, sort, sortBy)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..), comparing)
@@ -2445,6 +2446,202 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     "expected rows Array but got: " <> show other
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: exact top-level keyset — no undocumented keys
+            it "OUTPUT_MODES-SC-006: top-level keys are exactly {summary, rows}" $
+                case result of
+                    Aeson.Object obj ->
+                        sort (map Key.toText (KeyMap.keys obj))
+                            `shouldBe` sort ["summary", "rows"]
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: exact summary keyset — no undocumented keys
+            it "OUTPUT_MODES-SC-006: summary keys are exactly {totalPackages,totalEdges,graphDepth,totalRipple}" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "summary" obj of
+                            Just (Aeson.Object s) ->
+                                sort (map Key.toText (KeyMap.keys s))
+                                    `shouldBe` sort ["totalPackages", "totalEdges", "graphDepth", "totalRipple"]
+                            Just other ->
+                                expectationFailure $
+                                    "expected summary Object but got: " <> show other
+                            Nothing -> expectationFailure "missing 'summary' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: exact row keyset for alpha (first row)
+            it "OUTPUT_MODES-SC-006: alpha row keys are exactly {name,rippleScore,blastRadius,modules,fanIn,fanOut}" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (Aeson.Object r0 : _) ->
+                                        sort (map Key.toText (KeyMap.keys r0))
+                                            `shouldBe` sort ["name", "rippleScore", "blastRadius", "modules", "fanIn", "fanOut"]
+                                    _ -> expectationFailure "rows array is empty or first element is not Object"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: exact row keyset for beta (second row)
+            it "OUTPUT_MODES-SC-006: beta row keys are exactly {name,rippleScore,blastRadius,modules,fanIn,fanOut}" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (_ : Aeson.Object r1 : _) ->
+                                        sort (map Key.toText (KeyMap.keys r1))
+                                            `shouldBe` sort ["name", "rippleScore", "blastRadius", "modules", "fanIn", "fanOut"]
+                                    _ -> expectationFailure "rows array does not have two Object elements"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: full value parity for beta row (second row)
+            it "OUTPUT_MODES-SC-006: beta row has name='beta', rippleScore=4, blastRadius=2, modules=8, fanIn=1, fanOut=3" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (_ : Aeson.Object r1 : _) -> do
+                                        KeyMap.lookup "name" r1 `shouldBe` Just (Aeson.String "beta")
+                                        KeyMap.lookup "rippleScore" r1 `shouldBe` Just (Aeson.Number 4)
+                                        KeyMap.lookup "blastRadius" r1 `shouldBe` Just (Aeson.Number 2)
+                                        KeyMap.lookup "modules" r1 `shouldBe` Just (Aeson.Number 8)
+                                        KeyMap.lookup "fanIn" r1 `shouldBe` Just (Aeson.Number 1)
+                                        KeyMap.lookup "fanOut" r1 `shouldBe` Just (Aeson.Number 3)
+                                    _ -> expectationFailure "rows array does not have two Object elements"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: field type assertions for alpha row
+            -- 'name' must be String; numeric fields must be Number
+            it "OUTPUT_MODES-SC-006: alpha row 'name' is a JSON String" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (Aeson.Object r0 : _) ->
+                                        case KeyMap.lookup "name" r0 of
+                                            Just (Aeson.String _) -> pure ()
+                                            Just other -> expectationFailure $ "'name' is not a String: " <> show other
+                                            Nothing -> expectationFailure "missing 'name' field in alpha row"
+                                    _ -> expectationFailure "rows array is empty or first element is not Object"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-SC-006: alpha row numeric fields are JSON Numbers" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (Aeson.Object r0 : _) -> do
+                                        let checkNum k =
+                                                case KeyMap.lookup k r0 of
+                                                    Just (Aeson.Number _) -> pure ()
+                                                    Just other -> expectationFailure $ "alpha '" <> show k <> "' is not a Number: " <> show other
+                                                    Nothing -> expectationFailure $ "alpha missing field: " <> show k
+                                        mapM_ checkNum ["rippleScore", "blastRadius", "modules", "fanIn", "fanOut"]
+                                    _ -> expectationFailure "rows array is empty or first element is not Object"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            -- | OUTPUT_MODES-SC-006: field type assertions for beta row
+            it "OUTPUT_MODES-SC-006: beta row 'name' is a JSON String" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (_ : Aeson.Object r1 : _) ->
+                                        case KeyMap.lookup "name" r1 of
+                                            Just (Aeson.String _) -> pure ()
+                                            Just other -> expectationFailure $ "'name' is not a String: " <> show other
+                                            Nothing -> expectationFailure "missing 'name' field in beta row"
+                                    _ -> expectationFailure "rows array does not have two Object elements"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+            it "OUTPUT_MODES-SC-006: beta row numeric fields are JSON Numbers" $
+                case result of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                case foldr (:) [] arr of
+                                    (_ : Aeson.Object r1 : _) -> do
+                                        let checkNum k =
+                                                case KeyMap.lookup k r1 of
+                                                    Just (Aeson.Number _) -> pure ()
+                                                    Just other -> expectationFailure $ "beta '" <> show k <> "' is not a Number: " <> show other
+                                                    Nothing -> expectationFailure $ "beta missing field: " <> show k
+                                        mapM_ checkNum ["rippleScore", "blastRadius", "modules", "fanIn", "fanOut"]
+                                    _ -> expectationFailure "rows array does not have two Object elements"
+                            Just other ->
+                                expectationFailure $
+                                    "expected rows Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show result
+
+        -- | OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006: "Given an empty rows
+        -- list, the rendered JSON still has the correct top-level shape with
+        -- an empty 'rows' array."
+        -- STUB: returns Null → all shape checks fail.
+        describe "renderRippleReportResult (empty rows)" $ do
+            let emptySummary =
+                    ReportSummary
+                        { rsTotalPackages = 0
+                        , rsTotalEdges = 0
+                        , rsGraphDepth = 0
+                        , rsTotalRipple = mkRippleScore 0
+                        }
+                emptyFixture = mkRippleReportResult emptySummary []
+                emptyResult = renderRippleReportResult emptyFixture
+
+            -- | OUTPUT_MODES-SC-006: result is still a JSON object when rows is empty
+            it "OUTPUT_MODES-SC-006: empty-rows result is a JSON object (not Null)" $
+                emptyResult `shouldNotBe` Null
+
+            -- | OUTPUT_MODES-SC-006: top-level shape still valid
+            it "OUTPUT_MODES-SC-006: empty-rows top-level keys are exactly {summary, rows}" $
+                case emptyResult of
+                    Aeson.Object obj ->
+                        sort (map Key.toText (KeyMap.keys obj))
+                            `shouldBe` sort ["summary", "rows"]
+                    _ -> expectationFailure $ "expected Object but got: " <> show emptyResult
+
+            -- | OUTPUT_MODES-SC-006: 'rows' key is an empty JSON array
+            it "OUTPUT_MODES-SC-006: empty-rows 'rows' key is an empty JSON array" $
+                case emptyResult of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "rows" obj of
+                            Just (Aeson.Array arr) ->
+                                length arr `shouldBe` 0
+                            Just other ->
+                                expectationFailure $
+                                    "expected Array but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rows' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show emptyResult
 
     -- -----------------------------------------------------------------------
     -- Property invariants
