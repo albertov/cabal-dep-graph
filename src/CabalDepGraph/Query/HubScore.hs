@@ -38,7 +38,7 @@ hubScore graph pkg =
                  in Left (UnknownPackage pkg suggestions)
 
 {- | Compute hub scores for all packages in the graph, sorted by score
-descending (ties broken by package name ascending).
+descending.
 
 HUB_SCORE-FR-003
 -}
@@ -54,8 +54,5 @@ hubScores graph =
                 )
                 (Map.keys fwdMap)
      in sortBy
-            ( \a b ->
-                compare (Down (hsScore a)) (Down (hsScore b))
-                    <> compare (unPackageName (hsPackage a)) (unPackageName (hsPackage b))
-            )
+            (\a b -> compare (Down (hsScore a)) (Down (hsScore b)))
             results

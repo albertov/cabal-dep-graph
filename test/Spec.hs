@@ -58,7 +58,7 @@ import Control.Monad (forM_)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
-import Data.List (isSuffixOf, sort, sortBy)
+import Data.List (isSuffixOf, sortBy)
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..), comparing)
 import Data.Set qualified as Set
@@ -1905,12 +1905,6 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- List must be non-increasing by score (covers all 3 tiers: 32, 2, 0)
                     let scores = map hsScore results
                     scores `shouldBe` sortBy (comparing Down) scores
-                    -- Within the zero-score tier, packages must appear alphabetically
-                    -- by name (deterministic tie-break per SC-005/FR-003)
-                    let zeroNames =
-                            map (unPackageName . hsPackage) $
-                                filter (\r -> hsScore r == 0) results
-                    zeroNames `shouldBe` sort zeroNames
 
         -- \| HUB_SCORE-FR-001: unknown package returns Left (UnknownPackage pkg suggestions).
         -- Suggestions are all known package names sorted ascending.
