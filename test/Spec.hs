@@ -15,6 +15,7 @@ import CabalDepGraph.Output.Json (
     renderRippleReportResult,
     renderWhyDependsResult,
  )
+import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -70,6 +71,8 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Key qualified as Key
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
+import Data.ByteString.Lazy qualified as BL
+import Data.ByteString.Lazy.Char8 qualified as BLC8
 import Data.Either (isLeft, isRight)
 import Data.List (isSuffixOf, sort, sortBy)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -2728,8 +2731,56 @@ spec = describe "CabalDepGraph scaffold" $ do
                                             (if src == tgt then [] else paths)
                                  in selfOk && pathsOk
 
-------------------------------------------------------------------------
--- Property-test helpers
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Output.JsonLines RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Output.JsonLines" $ do
+        -- Fixture: a small BlastRadiusResult rendered to a JSON Value.
+        let brVal =
+                renderBlastRadiusResult $
+                    mkBlastRadiusResult
+                        (mkPackageName "foo")
+                        (Set.fromList (map mkPackageName ["bar", "baz"]))
+
+            -- Fixture: a small WhyDependsResult rendered to a JSON Value.
+            wdVal =
+                renderWhyDependsResult $
+                    mkWhyDependsResult
+                        (mkPackageName "src-pkg")
+                        (mkPackageName "tgt-pkg")
+                        [[mkPackageName "src-pkg", mkPackageName "tgt-pkg"]]
+                        False
+
+        -- | cabal-graph-9mb.9.1: encodeJsonLine appends exactly one trailing newline.
+        it "encodeJsonLine: single object ends with exactly one newline" $ do
+            let encoded = encodeJsonLine brVal
+                -- splitLines keeps the newline behaviour visible:
+                -- there should be exactly one non-empty line followed by nothing.
+                lns = BLC8.lines encoded
+            -- stub returns "" so lines [] ≠ [...]
+            length lns `shouldBe` 1
+            -- The raw bytestring must end with '\n'
+            BL.last encoded `shouldBe` 0x0a
+
+        -- | cabal-graph-9mb.9.1: encodeJsonLines emits one object per line in order.
+        it "encodeJsonLines: emits one JSON object per line in input order" $ do
+            let encoded = encodeJsonLines [brVal, wdVal]
+                -- split on newlines, drop trailing empty after final \n
+                rawLines = BLC8.lines encoded
+            length rawLines `shouldBe` 2
+
+        -- | cabal-graph-9mb.9.1: empty input produces empty bytestring.
+        it "encodeJsonLines []: yields empty ByteString" $ do
+            encodeJsonLines [] `shouldBe` BL.empty
+
+        -- | cabal-graph-9mb.9.1: each non-empty line decodes as valid JSON
+        -- matching the source values in order.
+        it "encodeJsonLines: each line decodes as a valid JSON Value matching source" $ do
+            let vals = [brVal, wdVal]
+                encoded = encodeJsonLines vals
+                lns = BLC8.lines encoded
+                decoded = map Aeson.decode lns :: [Maybe Value]
+            decoded `shouldBe` map Just vals
 ------------------------------------------------------------------------
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
