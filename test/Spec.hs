@@ -46,7 +46,7 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (evaluate)
 import Control.Monad (forM_)
-import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
 import Data.List (isSuffixOf)
 import Data.Set qualified as Set
@@ -511,46 +511,59 @@ spec = describe "CabalDepGraph scaffold" $ do
     describe "CabalDepGraph.Git" $ do
         -- | GRAPH_CONSTRUCTION-FR-001: discover cabal files via git ls-tree.
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
-        -- Strengthened: all returned paths must carry a .cabal suffix AND
-        -- the list must be non-empty (i.e. the implementation actually returns
-        -- real files, not an empty stub).
-        it "listFiles HEAD returns only .cabal paths and at least one of them" $ do
+        -- Adversarial cycle 2 upgrade: compute expected set from
+        -- `git ls-tree -r --name-only HEAD`, filter to .cabal, then assert
+        -- set equality with the listFiles output.  The stub returns [] so
+        -- the assertion will fail on missing elements.
+        it "listFiles HEAD matches git ls-tree -r --name-only HEAD (cabal files only)" $ do
+            -- Ground truth: ask git directly
+            lsTreeOut <- readProcess "git" ["ls-tree", "-r", "--name-only", "HEAD"] ""
+            let expectedSet =
+                    Set.fromList
+                        . filter (isSuffixOf ".cabal")
+                        . lines
+                        $ lsTreeOut
+            -- SUT
             files <- listFiles mkGitOps (mkRev "HEAD")
-            -- Non-empty: stub returns [] which will fail this guard
-            length files `shouldSatisfy` (>= 1)
-            -- Every path must have a .cabal suffix (structural invariant)
-            let nonCabal = filter (not . isSuffixOf ".cabal") files
-            nonCabal `shouldBe` []
+            let actualSet = Set.fromList files
+            -- Exact set equality — stub returns Set.fromList [] ≠ expectedSet
+            actualSet `shouldBe` expectedSet
 
         -- | GRAPH_CONSTRUCTION-FR-002: read file contents via git show.
-        -- | GRAPH_CONSTRUCTION-SC-004: discovered file at HEAD can be read via
+        -- | GRAPH_CONSTRUCTION-SC-004: file at HEAD can be read via
         -- |   git show HEAD:<path>.
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
-        -- Strengthened: check exact file prefix AND minimum byte length,
-        -- not just a substring match.  The file must begin with the cabal
-        -- stanza header and be at least 500 bytes long.
-        it "readFile HEAD cabal-dep-graph.cabal has exact cabal-version prefix and sufficient size" $ do
-            bytes <- Git.readFile mkGitOps (mkRev "HEAD") "cabal-dep-graph.cabal"
-            -- Exact opening bytes of every cabal-dep-graph.cabal version
-            let expectedPrefix = "cabal-version: 3.0\n"
-            BS.isPrefixOf expectedPrefix bytes `shouldBe` True
-            -- Stub returns mempty (0 bytes); real file is >500 bytes
-            BS.length bytes `shouldSatisfy` (>= 500)
+        -- Adversarial cycle 2 upgrade: assert exact byte equality with the
+        -- output of `git show HEAD:cabal-dep-graph.cabal`.  The stub returns
+        -- mempty so this will fail.
+        it "readFile HEAD cabal-dep-graph.cabal equals git show HEAD output (exact bytes)" $ do
+            -- Ground truth bytes from git
+            expectedStr <- readProcess "git" ["show", "HEAD:cabal-dep-graph.cabal"] ""
+            let expectedBytes = BC8.pack expectedStr
+            -- SUT
+            actualBytes <- Git.readFile mkGitOps (mkRev "HEAD") "cabal-dep-graph.cabal"
+            -- Exact byte equality — stub returns mempty ≠ expectedBytes
+            actualBytes `shouldBe` expectedBytes
 
         -- | GRAPH_CONSTRUCTION-SC-005: file at a non-HEAD revision can be read
         -- |   via git show <rev>:<path>.
+        -- | GRAPH_CONSTRUCTION-FR-002: same contract as HEAD but with resolved SHA.
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
-        -- Resolves HEAD~1 at runtime so the test is deterministic without
-        -- hard-coding a SHA.  Stub prodReadFile ignores the rev and returns
-        -- mempty, so the prefix assertion will fail.
-        it "readFile at parent rev (HEAD~1) reads cabal-dep-graph.cabal correctly" $ do
-            -- Resolve parent rev at runtime
+        -- Adversarial cycle 2 upgrade: resolve HEAD~1 to a concrete SHA, then
+        -- assert exact byte equality with `git show <sha>:cabal-dep-graph.cabal`.
+        -- The stub ignores rev and returns mempty so the assertion will fail.
+        it "readFile at resolved HEAD~1 SHA equals git show <sha> output (exact bytes)" $ do
+            -- Resolve HEAD~1 to concrete SHA (deterministic across reruns)
             rawSha <- readProcess "git" ["rev-parse", "HEAD~1"] ""
-            let parentRev = mkRev (T.pack (filter (/= '\n') rawSha))
-            bytes <- Git.readFile mkGitOps parentRev "cabal-dep-graph.cabal"
-            -- The cabal file existed at the parent commit and starts the same way
-            let expectedPrefix = "cabal-version: 3.0\n"
-            BS.isPrefixOf expectedPrefix bytes `shouldBe` True
+            let sha = filter (/= '\n') rawSha
+            let parentRev = mkRev (T.pack sha)
+            -- Ground truth bytes from git
+            expectedStr <- readProcess "git" ["show", sha <> ":cabal-dep-graph.cabal"] ""
+            let expectedBytes = BC8.pack expectedStr
+            -- SUT
+            actualBytes <- Git.readFile mkGitOps parentRev "cabal-dep-graph.cabal"
+            -- Exact byte equality — stub returns mempty ≠ expectedBytes
+            actualBytes `shouldBe` expectedBytes
 
         -- | GRAPH_CONSTRUCTION-SC-005 (mergeBase companion – retained)
         -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
