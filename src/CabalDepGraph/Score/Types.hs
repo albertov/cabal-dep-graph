@@ -121,12 +121,13 @@ data DepthResult = DepthResult
     , drCriticalPath :: ![PackageName]
     } deriving (Show, Eq)
 
--- RED stub: intentionally does NOT compute edges as length - 1 (tests will catch this)
+-- RED stub: intentionally does NOT compute edges as length - 1 and does NOT
+-- preserve the critical path (tests will catch both failures)
 mkDepthResult :: [PackageName] -> DepthResult
-mkDepthResult path =
+mkDepthResult _path =
     DepthResult
         { drDepth        = 0
-        , drCriticalPath = path
+        , drCriticalPath = []
         }
 
 ------------------------------------------------------------------------
@@ -163,14 +164,15 @@ data RippleScoreResult = RippleScoreResult
     , rsTopContributors  :: ![(PackageName, ModuleCount)]
     } deriving (Show, Eq)
 
--- RED stub: intentionally does NOT derive score/count from contributors (tests will catch this)
+-- RED stub: intentionally does NOT derive score/count from contributors and does
+-- NOT preserve top contributors list (tests will catch all failures)
 mkRippleScoreResult :: PackageName -> [(PackageName, ModuleCount)] -> RippleScoreResult
-mkRippleScoreResult pkg contributors =
+mkRippleScoreResult pkg _contributors =
     RippleScoreResult
         { rsPackage          = pkg
         , rsScore            = RippleScore 0
         , rsBlastRadiusCount = 0
-        , rsTopContributors  = contributors
+        , rsTopContributors  = []
         }
 
 ------------------------------------------------------------------------
@@ -208,10 +210,11 @@ data RippleReportResult = RippleReportResult
     , rrRows    :: ![RippleReportRow]
     } deriving (Show, Eq)
 
--- RED stub: intentionally does NOT sort rows by descending ripple score (tests will catch this)
+-- RED stub: intentionally does NOT sort rows by descending ripple score and does
+-- NOT preserve the summary (tests will catch both failures)
 mkRippleReportResult :: ReportSummary -> [RippleReportRow] -> RippleReportResult
-mkRippleReportResult summary rows =
+mkRippleReportResult _summary rows =
     RippleReportResult
-        { rrSummary = summary
+        { rrSummary = ReportSummary 0 0 0 (RippleScore 0)
         , rrRows    = rows
         }

@@ -259,6 +259,13 @@ spec = describe "CabalDepGraph scaffold" $ do
             it "computes depth as 0 for empty path" $
                 drDepth (mkDepthResult []) `shouldBe` 0
 
+            -- | DEPTH-FR-001: critical path is preserved exactly alongside depth
+            it "preserves critical path exactly while depth is correct" $
+                let path   = map mkPackageName ["a", "b", "c", "d"]
+                    result = mkDepthResult path
+                in  do  drDepth result `shouldBe` 3
+                        drCriticalPath result `shouldBe` path
+
         -- Test 5: mkHubScoreResult derives hsScore == hsFanIn * hsFanOut
         describe "mkHubScoreResult" $ do
             -- | HUB_SCORE-FR-002: hub score alongside fan-in and fan-out
@@ -290,6 +297,15 @@ spec = describe "CabalDepGraph scaffold" $ do
                     result       = mkRippleScoreResult pkg contributors
                 in  unRippleScore (rsScore result) `shouldBe` 8
 
+            -- | RIPPLE_SCORE-FR-002: top contributors list is preserved (same list/order)
+            it "preserves rsTopContributors in same order as provided" $
+                let pkg          = mkPackageName "root"
+                    contributors = [ (mkPackageName "a", mkModuleCount 5)
+                                   , (mkPackageName "b", mkModuleCount 3)
+                                   ]
+                    result       = mkRippleScoreResult pkg contributors
+                in  rsTopContributors result `shouldBe` contributors
+
         -- Test 7: mkRippleReportResult sorts rows descending by ripple score, tie-break ascending name
         describe "mkRippleReportResult" $ do
             -- | RIPPLE_REPORT-FR-001: sorted by ripple-score descending
@@ -312,6 +328,13 @@ spec = describe "CabalDepGraph scaffold" $ do
                     result  = mkRippleReportResult summary rows
                     names   = map rrName (rrRows result)
                 in  names `shouldBe` map mkPackageName ["alpha", "bravo", "charlie"]
+
+            -- | RIPPLE_REPORT-FR-002: summary is preserved exactly
+            it "preserves summary unchanged" $
+                let summary = ReportSummary 3 5 2 (mkRippleScore 20)
+                    rows    = [mkSampleRow "a" 5]
+                    result  = mkRippleReportResult summary rows
+                in  rrSummary result `shouldBe` summary
 
         -- Test 8: mkWhyDependsResult preserves all provided fields
         describe "mkWhyDependsResult" $ do
