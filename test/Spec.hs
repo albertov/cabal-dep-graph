@@ -50,6 +50,7 @@ import CabalDepGraph.Types (
     mkParseError,
     mkRev,
     unModuleCount,
+    unPackageName,
     unRev,
  )
 import Control.Exception (evaluate)
@@ -57,9 +58,9 @@ import Control.Monad (forM_)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
-import Data.List (isSuffixOf, sort, sortBy)
-import Data.Ord (Down (..), comparing)
+import Data.List (isSuffixOf, sortBy)
 import Data.Map.Strict qualified as Map
+import Data.Ord (Down (..), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
@@ -1810,7 +1811,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 , piQ2
                 ]
 
-        -- | HUB_SCORE-SC-001: hub has fanIn=8, fanOut=4, score=32.
+        -- \| HUB_SCORE-SC-001: hub has fanIn=8, fanOut=4, score=32.
         -- RED stub returns 0/0/0 → all three field assertions fail.
         it "HUB_SCORE-SC-001: hub with fanIn=8 fanOut=4 yields score=32" $
             case buildGraph hubPkgs of
@@ -1825,7 +1826,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             hsFanOut result `shouldBe` 4
                             hsScore result `shouldBe` 32
 
-        -- | HUB_SCORE-SC-002: package with fanIn=0 and fanOut>0 scores 0.
+        -- \| HUB_SCORE-SC-002: package with fanIn=0 and fanOut>0 scores 0.
         -- p1 depends on hub (fanOut=1) and nobody depends on p1 (fanIn=0).
         -- RED stub returns fanOut=0 instead of 1 → fanOut assertion fails.
         it "HUB_SCORE-SC-002: p1 with fanIn=0 fanOut=1 yields score=0" $
@@ -1841,7 +1842,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             hsFanOut result `shouldBe` 1
                             hsScore result `shouldBe` 0
 
-        -- | HUB_SCORE-SC-003: package with fanIn>0 and fanOut=0 scores 0.
+        -- \| HUB_SCORE-SC-003: package with fanIn>0 and fanOut=0 scores 0.
         -- dep-a has no internal deps (fanOut=0) and hub depends on it (fanIn=1).
         -- RED stub returns fanIn=0 instead of 1 → fanIn assertion fails.
         it "HUB_SCORE-SC-003: dep-a with fanIn=1 fanOut=0 yields score=0" $
@@ -1857,7 +1858,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             hsFanOut result `shouldBe` 0
                             hsScore result `shouldBe` 0
 
-        -- | HUB_SCORE-SC-004: hsScore == hsFanIn * hsFanOut for a package with both > 0.
+        -- \| HUB_SCORE-SC-004: hsScore == hsFanIn * hsFanOut for a package with both > 0.
         -- Uses an independent 4-node fixture so this test does not depend on SC-001.
         -- mid: fanIn=2 (q1+q2 → mid), fanOut=1 (mid → dep-x), score=2.
         -- RED stub returns 0/0/0 → all three field assertions and algebraic law fail.
@@ -1881,7 +1882,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 hsFanIn result `shouldBe` 2
                                 hsFanOut result `shouldBe` 1
 
-        -- | HUB_SCORE-SC-005 / FR-003: hubScores returns all packages sorted descending.
+        -- \| HUB_SCORE-SC-005 / FR-003: hubScores returns all packages sorted descending.
         -- Fixture has 3 score tiers: hub=32, mid=2, rest=0.
         -- RED stub assigns every package score=0 → hub not first, mid not second → fails.
         it "HUB_SCORE-SC-005/FR-003: hubScores returns all packages sorted by score descending" $
@@ -1904,6 +1905,27 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- List must be non-increasing by score (covers all 3 tiers: 32, 2, 0)
                     let scores = map hsScore results
                     scores `shouldBe` sortBy (comparing Down) scores
+
+        -- \| HUB_SCORE-FR-001: unknown package returns Left (UnknownPackage pkg suggestions).
+        -- Suggestions are all known package names sorted ascending.
+        it "HUB_SCORE-FR-001: unknown package returns Left UnknownPackage with sorted suggestions" $
+            case buildGraph hubPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case hubScore g (mkPackageName "no-such-pkg") of
+                        Right r ->
+                            expectationFailure $
+                                "expected Left but got Right: " <> show r
+                        Left (UnknownPackage pkg suggestions) -> do
+                            pkg `shouldBe` mkPackageName "no-such-pkg"
+                            length suggestions `shouldBe` 17
+                            suggestions
+                                `shouldBe` sortBy
+                                    (\a b -> compare (unPackageName a) (unPackageName b))
+                                    suggestions
+                        Left err ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show err
 
 deltaRangeLabel :: DeltaRange -> String
 deltaRangeLabel DefaultDelta = "DefaultDelta"

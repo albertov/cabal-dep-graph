@@ -10,6 +10,7 @@ import CabalDepGraph.Types (AppError (..), PackageName, unPackageName)
 import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
+import qualified Data.Set as Set
 
 {- | Compute the hub score for a single package.
 
@@ -25,8 +26,10 @@ hubScore :: DepGraph -> PackageName -> Either AppError HubScoreResult
 hubScore graph pkg =
     let fwdMap = unDepGraph graph
      in if Map.member pkg fwdMap
-            then -- RED stub: always returns 0/0 — real implementation pending
-                Right (mkHubScoreResult pkg 0 0)
+            then
+                let fanOut = Set.size (fwdMap Map.! pkg)
+                    fanIn = Map.size (Map.filter (Set.member pkg) fwdMap)
+                 in Right (mkHubScoreResult pkg fanIn fanOut)
             else
                 let suggestions =
                         sortBy
@@ -42,5 +45,17 @@ HUB_SCORE-FR-003
 hubScores :: DepGraph -> [HubScoreResult]
 hubScores graph =
     let fwdMap = unDepGraph graph
-        stubs = map (\pkg -> mkHubScoreResult pkg 0 0) (Map.keys fwdMap)
-     in sortBy (\a b -> compare (Down (hsScore a)) (Down (hsScore b))) stubs
+        results =
+            map
+                ( \pkg ->
+                    let fanOut = Set.size (fwdMap Map.! pkg)
+                        fanIn = Map.size (Map.filter (Set.member pkg) fwdMap)
+                     in mkHubScoreResult pkg fanIn fanOut
+                )
+                (Map.keys fwdMap)
+     in sortBy
+            ( \a b ->
+                compare (Down (hsScore a)) (Down (hsScore b))
+                    <> compare (unPackageName (hsPackage a)) (unPackageName (hsPackage b))
+            )
+            results
