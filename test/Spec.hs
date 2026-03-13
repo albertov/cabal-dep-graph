@@ -7,11 +7,11 @@ import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
 import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
-import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
  )
+import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -1272,7 +1272,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
     -- -----------------------------------------------------------------------
-    -- | BLAST_RADIUS-FR-001 / BLAST_RADIUS-FR-002
+    -- \| BLAST_RADIUS-FR-001 / BLAST_RADIUS-FR-002
     -- Topology: chain-a → chain-b → chain-c → chain-d
     -- Blast radius of X = set of packages that (directly or transitively)
     -- depend ON X (reverse reachability), excluding X itself.
@@ -1294,7 +1294,7 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             chainPackages = [piChainA, piChainB, piChainC, piChainD]
 
-        -- | BLAST_RADIUS-SC-001: direct dependents of chain-b on chain fixture.
+        -- \| BLAST_RADIUS-SC-001: direct dependents of chain-b on chain fixture.
         -- chain-a directly depends on chain-b, so chain-a must be in the result.
         -- Stub returns empty set → chain-a absent → fails.
         it "BLAST_RADIUS-SC-001: direct dependents of chain-b include chain-a" $
@@ -1309,7 +1309,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Set.member (mkPackageName "chain-a") (brPackages result)
                                 `shouldBe` True
 
-        -- | BLAST_RADIUS-SC-002: transitive closure on chain fixture.
+        -- \| BLAST_RADIUS-SC-002: transitive closure on chain fixture.
         -- chain-b has chain-a (direct) AND chain-a is transitive if we consider
         -- chain-c: blast radius of chain-c = {chain-a, chain-b} (chain-a transitively).
         -- Stub returns empty set → fails.
@@ -1328,7 +1328,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     , mkPackageName "chain-b"
                                     ]
 
-        -- | BLAST_RADIUS-SC-003: queried package excluded from its own result.
+        -- \| BLAST_RADIUS-SC-003: queried package excluded from its own result.
         -- blastRadius g "chain-b" must NOT include "chain-b" in brPackages.
         -- Stub returns empty set (no self-inclusion) — but paired with SC-001/SC-002
         -- it cannot satisfy all three simultaneously → fails overall.
@@ -1344,7 +1344,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Set.member (mkPackageName "chain-b") (brPackages result)
                                 `shouldBe` False
 
-        -- | BLAST_RADIUS-SC-004: count matches set size.
+        -- \| BLAST_RADIUS-SC-004: count matches set size.
         -- brCount must equal Set.size brPackages for chain-c (expected: 2).
         -- Stub returns count 0 and empty set; both would match each other
         -- but fail the SC-002 set-equality test that runs alongside.
@@ -1360,7 +1360,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Right result ->
                             brCount result `shouldBe` Set.size (brPackages result)
 
-        -- | BLAST_RADIUS-EDGE-001: leaf package returns empty set and count 0.
+        -- \| BLAST_RADIUS-EDGE-001: leaf package returns empty set and count 0.
         -- chain-a has no dependents (nothing depends on it) → brPackages = {}, brCount = 0.
         -- Stub returns empty set; but this must hold simultaneously with SC-001 asserting
         -- chain-a IS in chain-b's result → together they constrain the implementation.
@@ -1376,7 +1376,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             brPackages result `shouldBe` Set.empty
                             brCount result `shouldBe` 0
 
-        -- | BLAST_RADIUS-EDGE-002: root package returns all others.
+        -- \| BLAST_RADIUS-EDGE-002: root package returns all others.
         -- chain-d is depended on by chain-c, chain-b, chain-a (transitively).
         -- Blast radius of chain-d = {chain-a, chain-b, chain-c}.
         -- Stub returns empty set → fails.
@@ -1396,7 +1396,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     , mkPackageName "chain-c"
                                     ]
 
-        -- | BLAST_RADIUS-EDGE-003: unknown package returns Left UnknownPackage.
+        -- \| BLAST_RADIUS-EDGE-003: unknown package returns Left UnknownPackage.
         -- Querying a package not in the graph must return Left (UnknownPackage …).
         -- Stub returns Right (wrong constructor) → fails.
         it "BLAST_RADIUS-EDGE-003: unknown package returns Left UnknownPackage" $
@@ -1413,7 +1413,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show other
 
-        -- | BLAST_RADIUS-SC-001 (strengthened): multi-direct dependents exact set.
+        -- \| BLAST_RADIUS-SC-001 (strengthened): multi-direct dependents exact set.
         -- Star topology: leaf1/leaf2/leaf3 → center (all depend on center).
         -- blastRadius center must return EXACTLY {leaf1, leaf2, leaf3}.
         -- Stub returns empty set → fails.
@@ -1438,7 +1438,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                         , mkPackageName "star-leaf3"
                                         ]
 
-        -- | BLAST_RADIUS-FR-001 (strengthened): branching/diamond reverse-transitive coverage.
+        -- \| BLAST_RADIUS-FR-001 (strengthened): branching/diamond reverse-transitive coverage.
         -- Diamond topology: diamond-root → diamond-left/diamond-right → diamond-core.
         -- blastRadius diamond-core must return EXACTLY {diamond-root, diamond-left, diamond-right}.
         -- Stub returns empty set → fails.
@@ -1463,7 +1463,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                         , mkPackageName "diamond-right"
                                         ]
 
-        -- | BLAST_RADIUS-FR-002/SC-004 (strengthened): explicit count with exact set for chain-d.
+        -- \| BLAST_RADIUS-FR-002/SC-004 (strengthened): explicit count with exact set for chain-d.
         -- chain-d is the root dependency; blast radius = {chain-a, chain-b, chain-c}, count = 3.
         -- Stub returns empty set and count 0 → both fail.
         it "BLAST_RADIUS-FR-002/SC-004: chain-d blast-radius has exact set {chain-a,chain-b,chain-c} and brCount == 3" $
