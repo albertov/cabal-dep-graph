@@ -1,7 +1,13 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
+import CabalDepGraph.Types
+    ( mkCommitSHA
+    , mkModuleCount
+    , unModuleCount
+    )
 import Control.Monad (forM_)
+import Data.Either (isLeft, isRight)
 import System.Directory (doesDirectoryExist, doesFileExist)
 import Test.Hspec
 
@@ -54,3 +60,26 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "empty dir has .gitkeep" $ do
             exists <- doesFileExist "test/fixtures/empty/.gitkeep"
             exists `shouldBe` True
+
+    describe "CabalDepGraph.Types" $ do
+        describe "mkCommitSHA" $ do
+            -- cabal-graph-9mb.8.1: mkCommitSHA validates exactly 40 lowercase hex chars
+            it "rejects non-hex chars (invalid input -> Left)" $
+                mkCommitSHA "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+                    `shouldSatisfy` isLeft
+
+            it "rejects wrong-length SHA (too short -> Left)" $
+                mkCommitSHA "abc123"
+                    `shouldSatisfy` isLeft
+
+            it "accepts valid 40-char lowercase hex (-> Right)" $
+                mkCommitSHA "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+                    `shouldSatisfy` isRight
+
+        describe "mkModuleCount" $ do
+            -- cabal-graph-9mb.8.1: mkModuleCount clamps negatives to zero
+            it "clamps negative value to zero" $
+                unModuleCount (mkModuleCount (-5)) `shouldBe` 0
+
+            it "preserves non-negative value unchanged" $
+                unModuleCount (mkModuleCount 42) `shouldBe` 42

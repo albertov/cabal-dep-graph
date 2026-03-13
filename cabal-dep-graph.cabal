@@ -19,9 +19,12 @@ common lang
 library
   import:          lang
   hs-source-dirs:  src
-  exposed-modules: CabalDepGraph
+  exposed-modules:
+    CabalDepGraph
+    CabalDepGraph.Types
   build-depends:
     , base >=4.17 && <5
+    , text >=1.2  && <3
 
 executable cabal-dep-graph
   import:         lang
