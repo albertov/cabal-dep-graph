@@ -2,12 +2,17 @@
 
 GRAPH_CONSTRUCTION-FR-001: discover .cabal files via git list and .cabal filter.
 GRAPH_CONSTRUCTION-FR-002: read each discovered cabal via git show rev:path.
+GRAPH_CONSTRUCTION-FR-003: parse each .cabal ByteString; parse failures reported with path+error, not silently ignored.
 GRAPH_CONSTRUCTION-SC-004: discovered at HEAD → retrieve via git show HEAD:path.
 GRAPH_CONSTRUCTION-SC-005: discovered at rev abc123 → retrieve via git show abc123:path.
+GRAPH_CONSTRUCTION-SC-007: when a .cabal file has syntax errors, report path+error and continue processing remaining files.
 -}
 module CabalDepGraph.Build (
     -- * Result type
     GraphBuildResult (..),
+
+    -- * Parse report
+    ParseReport (..),
 
     -- * Pipeline
     buildGraphAtRev,
@@ -16,10 +21,29 @@ module CabalDepGraph.Build (
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph, buildGraph)
-import CabalDepGraph.Types (AppError (..), PackageInfo, Rev, peMessage, pePath)
+import CabalDepGraph.Types (AppError (..), PackageInfo, ParseError, Rev, peMessage, pePath)
 import Data.List (isSuffixOf)
+import Data.List.NonEmpty (NonEmpty)
 import qualified Data.Text as T
 import Prelude hiding (readFile)
+
+------------------------------------------------------------------------
+-- Parse report
+------------------------------------------------------------------------
+
+{- | Summary of parse outcomes across all discovered .cabal files.
+
+No boolean blindness: 'ParseClean' and 'ParseWithErrors' name the
+actual states rather than a Boolean flag.
+
+GRAPH_CONSTRUCTION-FR-003 / GRAPH_CONSTRUCTION-SC-007
+-}
+data ParseReport
+    = -- | All .cabal files parsed without errors.
+      ParseClean
+    | -- | One or more .cabal files failed to parse; errors are collected here.
+      ParseWithErrors !(NonEmpty ParseError)
+    deriving (Show, Eq)
 
 ------------------------------------------------------------------------
 -- Result type
@@ -27,16 +51,21 @@ import Prelude hiding (readFile)
 
 {- | Successful result of the build-graph pipeline.
 
-Contains the constructed dependency graph and the list of .cabal paths
-that were discovered and parsed at the requested revision.
+Contains the constructed dependency graph, the list of .cabal paths
+that were discovered and parsed at the requested revision, and a
+summary of any parse errors encountered.
 
-GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002
+GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002 / GRAPH_CONSTRUCTION-FR-003
 -}
 data GraphBuildResult = GraphBuildResult
     { gbrGraph :: !DepGraph
     -- ^ The constructed dependency graph.
     , gbrCabalPaths :: ![FilePath]
     -- ^ The .cabal paths discovered at the given revision.
+    , gbrParseReport :: !ParseReport
+    -- ^ Summary of parse outcomes across all discovered .cabal files.
+    -- 'ParseClean' when all files parsed successfully;
+    -- 'ParseWithErrors' when one or more files failed to parse.
     }
     deriving (Show, Eq)
 
@@ -55,6 +84,11 @@ Returns @Left AppError@ on the first failure encountered:
   * @DuplicatePackage name p1 p2@ when two packages share a name.
   * @GitError msg@ when a git operation fails.
 
+NOTE: The 'gbrParseReport' field is always 'ParseClean' in the current
+implementation (fail-fast on parse error via 'mapM'). Continue-on-error
+behaviour (GRAPH_CONSTRUCTION-SC-007) is not yet implemented; tests for
+it will fail at RED.
+
 GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002
 GRAPH_CONSTRUCTION-SC-004 / GRAPH_CONSTRUCTION-SC-005
 -}
@@ -70,11 +104,12 @@ buildGraphAtRev ops rev = do
             listFiles ops rev
     -- FR-001: filter to .cabal paths in Haskell
     let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
-    -- FR-002: read and parse each discovered cabal file
+    -- FR-002: read and parse each discovered cabal file (fail-fast; SC-007 not yet implemented)
     pkgs <- mapM (readAndParse ops rev) cabalPaths
     -- Build the dependency graph from all parsed packages
     graph <- buildGraph pkgs
-    pure (GraphBuildResult graph cabalPaths)
+    -- ParseClean stub: continue-on-error (FR-003/SC-007) not yet implemented
+    pure (GraphBuildResult graph cabalPaths ParseClean)
 
 {- | Read a single .cabal file at the given revision and parse it.
 

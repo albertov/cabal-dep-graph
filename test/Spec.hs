@@ -1,7 +1,7 @@
 module Main (main) where
 
 import CabalDepGraph (scaffoldReady)
-import CabalDepGraph.Build (GraphBuildResult (..), buildGraphAtRev)
+import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
@@ -59,6 +59,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
 import Data.List (isSuffixOf, sortBy)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..), comparing)
 import Data.Set qualified as Set
@@ -1164,37 +1165,41 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- with empty outgoing deps (no internal deps in iso1.cabal)
                     outgoingDeps g isolatedSolo `shouldBe` Just Set.empty
 
-        -- \| GRAPH_CONSTRUCTION-FR-002 (malformed cabal):
-        -- A store containing a malformed .cabal file at HEAD yields
-        -- Left (CabalParseError path msg) with the matching path and non-empty msg.
+        -- \| GRAPH_CONSTRUCTION-FR-003: parse failures reported with file path and error details, not silently ignored.
+        -- \| GRAPH_CONSTRUCTION-SC-007: when a .cabal file has syntax errors, report path+error and continue remaining files.
         --
-        -- RED: stub always returns Right (empty graph), so Left is never produced.
-        it "GRAPH_CONSTRUCTION-FR-002: malformed cabal in store yields Left CabalParseError with path and non-empty msg" $ do
+        -- Expects Right result with ParseWithErrors carrying the malformed file's path and a non-empty message.
+        -- RED: current pipeline still returns Left (CabalParseError) on first parse failure (fail-fast via mapM),
+        -- so the Right expectation will FAIL until continue-on-error is implemented.
+        it "GRAPH_CONSTRUCTION-FR-003 / GRAPH_CONSTRUCTION-SC-007: malformed cabal yields Right with ParseWithErrors carrying path and non-empty msg" $ do
             let rev = mkRev "HEAD"
                 badPath = "bad/bad.cabal"
                 store = Map.fromList [((rev, badPath), BC8.pack "not a valid cabal @@@@")]
                 ops = mockGitOps store
             case buildGraphAtRev ops rev of
-                Right _ ->
+                Left _ ->
                     expectationFailure
-                        "expected Left (CabalParseError ...) but got Right"
-                Left (CabalParseError path msg) -> do
-                    path `shouldBe` badPath
-                    T.null msg `shouldBe` False
-                Left other ->
-                    expectationFailure $
-                        "expected CabalParseError but got: " <> show other
+                        "GRAPH_CONSTRUCTION-SC-007: expected Right (continue-on-error) but got Left — pipeline must not fail-fast on parse errors"
+                Right result ->
+                    case gbrParseReport result of
+                        ParseClean ->
+                            expectationFailure
+                                "GRAPH_CONSTRUCTION-FR-003: expected ParseWithErrors but got ParseClean — malformed file must be reported"
+                        ParseWithErrors errs -> do
+                            -- FR-003: first error must carry the offending file path
+                            let firstErr = NonEmpty.head errs
+                            pePath firstErr `shouldBe` badPath
+                            -- FR-003: error message must be non-empty
+                            T.null (peMessage firstErr) `shouldBe` False
 
-        -- \| GRAPH_CONSTRUCTION-FR-002 adversarial (all discovered files read):
+        -- \| GRAPH_CONSTRUCTION-FR-003 adversarial (continue-on-error, multi-file):
         -- A store for one rev contains two valid .cabal files and one malformed one.
-        -- buildGraphAtRev MUST return Left (CabalParseError malformedPath nonEmptyMessage).
+        -- buildGraphAtRev MUST return Right with ParseWithErrors carrying the malformed file's
+        -- path+error, and the graph must still contain the chain-a -> chain-b edge from valid files.
         --
-        -- Rationale: the pipeline can only fail this way if it actually reads
-        -- and attempts to parse every discovered file, not just the first or a subset.
-        --
-        -- RED: stub always returns Right (empty graph) and never reads any file,
-        -- so Left is never produced.
-        it "GRAPH_CONSTRUCTION-FR-002 adversarial: pipeline reads all discovered files (malformed file yields CabalParseError)" $ do
+        -- RED: current pipeline still returns Left (CabalParseError) on first parse failure (fail-fast via mapM),
+        -- so the Right expectation will FAIL until continue-on-error is implemented.
+        it "GRAPH_CONSTRUCTION-FR-003 / GRAPH_CONSTRUCTION-SC-007 adversarial: continue-on-error — valid files still produce graph, malformed file reported in ParseWithErrors" $ do
             chainABytes <- BS.readFile "test/fixtures/chain/a.cabal"
             chainBBytes <- BS.readFile "test/fixtures/chain/b.cabal"
             let rev = mkRev "HEAD"
@@ -1209,16 +1214,28 @@ spec = describe "CabalDepGraph scaffold" $ do
                         , ((rev, malformedPath), malformedBytes)
                         ]
                 ops = mockGitOps store
+                chainA = mkPackageName "chain-a"
+                chainB = mkPackageName "chain-b"
             case buildGraphAtRev ops rev of
-                Right _ ->
+                Left _ ->
                     expectationFailure
-                        "expected Left (CabalParseError ...) but got Right — pipeline must read all discovered files"
-                Left (CabalParseError path msg) -> do
-                    path `shouldBe` malformedPath
-                    T.null msg `shouldBe` False
-                Left other ->
-                    expectationFailure $
-                        "expected CabalParseError but got: " <> show other
+                        "GRAPH_CONSTRUCTION-SC-007: expected Right (continue-on-error) but got Left — pipeline must continue after parse errors"
+                Right result -> do
+                    -- SC-007: parse report must contain the malformed file's error
+                    case gbrParseReport result of
+                        ParseClean ->
+                            expectationFailure
+                                "GRAPH_CONSTRUCTION-FR-003: expected ParseWithErrors but got ParseClean — malformed file must be reported"
+                        ParseWithErrors errs -> do
+                            let errList = NonEmpty.toList errs
+                            -- FR-003: at least one error must reference the malformed path
+                            let hasMatchingPath = any (\e -> pePath e == malformedPath) errList
+                            hasMatchingPath `shouldBe` True
+                            -- FR-003: all error messages must be non-empty
+                            not (any (T.null . peMessage) errList) `shouldBe` True
+                    -- SC-007: graph from valid files must still have chain-a -> chain-b edge
+                    let g = gbrGraph result
+                    outgoingDeps g chainA `shouldBe` Just (Set.singleton chainB)
 
         -- \| GRAPH_CONSTRUCTION-SC-005:
         -- Same path with different bytes at rev1 vs rev2 produces different graphs.
