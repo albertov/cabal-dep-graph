@@ -3,6 +3,8 @@ module Main (main) where
 import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
+import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
+import Prelude hiding (readFile)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -50,6 +52,7 @@ import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
 import Data.List (isSuffixOf)
 import Data.Set qualified as Set
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
@@ -570,6 +573,61 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "mergeBase HEAD HEAD returns non-empty rev" $ do
             rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
             T.null (unRev rev) `shouldBe` False
+
+    -- | cabal-graph-9mb.12.1: map-backed mock GitOps (RED)
+    describe "CabalDepGraph.Git.Mock" $ do
+        let rev1 = mkRev "rev1"
+            rev2 = mkRev "rev2"
+            path1 = "pkg/foo.cabal"
+            path2 = "pkg/bar.cabal"
+            bytes1 = BC8.pack "cabal-version: 3.0\nname: foo\n"
+            bytes2 = BC8.pack "cabal-version: 3.0\nname: bar\n"
+            store =
+                Map.fromList
+                    [ ((rev1, path1), bytes1)
+                    , ((rev1, path2), bytes2)
+                    , ((rev2, path1), bytes1)
+                    ]
+            ops = mockGitOps store
+            mockList = listFiles ops
+            mockRead = readFile ops
+
+        -- Test 1: listFiles returns files for the requested rev from map keys.
+        -- RED: stub always returns [], so this will fail.
+        it "listFiles returns all files for rev1 (two entries)" $
+            mockList rev1
+                `shouldBe` Right [path1, path2]
+
+        -- Test 2: listFiles for rev with one entry returns exactly that file.
+        -- RED: stub always returns [], so this will fail.
+        it "listFiles returns one file for rev2 (one entry)" $
+            mockList rev2
+                `shouldBe` Right [path1]
+
+        -- Test 3: listFiles for rev with no entries returns Right [].
+        -- RED: stub always returns [] so this test PASSES (acceptable in RED
+        -- as long as at least the other tests fail).
+        it "listFiles for unknown rev returns Right []" $
+            mockList (mkRev "unknown")
+                `shouldBe` Right []
+
+        -- Test 4: readFile returns exact bytes for existing (rev, path).
+        -- RED: stub returns mempty instead of bytes1, so this will fail.
+        it "readFile returns exact bytes for existing (rev1, path1)" $
+            mockRead rev1 path1
+                `shouldBe` Right bytes1
+
+        -- Test 5: readFile returns exact bytes for a second entry.
+        -- RED: stub returns mempty instead of bytes2, so this will fail.
+        it "readFile returns exact bytes for existing (rev1, path2)" $
+            mockRead rev1 path2
+                `shouldBe` Right bytes2
+
+        -- Test 6: missing key returns Left with MockKeyNotFound constructor.
+        -- Correct in stub — this is expected to PASS even in RED phase.
+        it "readFile for missing key returns Left MockKeyNotFound" $
+            mockRead rev1 "missing.cabal"
+                `shouldBe` Left (MockKeyNotFound rev1 "missing.cabal")
 
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via
