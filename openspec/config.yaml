@@ -1,0 +1,328 @@
+schema: functional-type-driven
+
+context: |
+  # Constitution
+  
+  ## Core Principles
+
+  ### I. Type-Driven Design
+
+  Every design decision MUST be reflected in the type system. Types are not documentation—they
+  are compile-time proofs of correctness.
+
+  **Requirements:**
+  - Types MUST be designed before implementation begins
+  - Domain concepts MUST have explicit newtypes (no primitive obsession)
+  - Illegal states MUST be unrepresentable through algebraic data types
+  - Smart constructors MUST enforce invariants at construction time
+  - Parse at boundaries, don't validate repeatedly
+  - Newtype consistency: a newtype MUST be used **everywhere** that concept appears—API params,
+    response fields, data types, handler code. A newtype boundary that exists in one place but
+    not another is a lie.
+
+  **Rationale:** Well-typed programs eliminate entire categories of runtime errors. The type
+  system is the primary tool for encoding business rules and design constraints.
+
+  ### II. Type Precision
+
+  Types MUST maximize precision: valid states divided by total cardinality should approach 1.0.
+  Wasted cardinality means runtime validation and impossible-case handling.
+
+  **Requirements:**
+  - Cardinality MUST be analyzed when designing types (products multiply, sums add)
+  - Boolean blindness MUST be avoided: NEVER use `Bool` or `newtype Foo = Foo Bool` where a
+    sum type with named constructors would be clearer. `data State = Enabled | Disabled` is
+    good; `newtype IsEnabled = IsEnabled Bool` is not—the meaning of `True`/`False` is lost
+  - Multiple correlated Maybe fields MUST become sum types with per-state data
+  - `NonEmpty` MUST be used where empty collections are invalid
+  - `Either` for exactly-one-of, `These` for at-least-one-of
+  - Same-typed positional arguments MUST use distinct newtypes to prevent swapping
+
+  **Rationale:** Low precision types require defensive programming. High precision types are
+  valid by construction—the compiler enforces invariants.
+
+  ### III. Deep Module Architecture
+
+  Modules and higher-order functions MUST hide complexity behind simple interfaces. The ratio
+  of interface simplicity to implementation complexity determines quality.
+
+  **Requirements:**
+  - Public interfaces MUST be minimal—export only what users need
+  - Implementation details MUST be hidden through module exports and opaque types
+  - Smart constructors MUST be the only way to create validated domain types
+  - Type constructors are opaque by default (including tests)
+    - Export pattern: `module Foo (FooType, mkFooType, unFooType)` — never `FooType(..)` for
+      validated or boundary-enforcing types
+    - Refinement:
+      1) For 100% precise sum types (all constructor states valid), constructors can be
+         exported
+      2) Record constructors MAY be exported IFF they are 100% precise and we do not expect
+         near-term extension that would break this precision contract
+    - If pattern matching is needed for opaque types, export `PatternSynonyms` instead of raw
+      constructors
+    - Even when constructors are exported, provide ergonomic construction helpers (`mk*` for
+      common cases or `default*` seeds) and prefer lenses/accessors for subsequent updates
+  - Instance Boundaries: Serialization instances (`ToJSON`, `FromJSON`, `Serialize`, `Binary`,
+    `ToHttpApiData`, `FromHttpApiData`, etc.) ARE the boundary. They MUST live in the
+    type-defining module. No `unsafe*` exports for bypassing smart constructors.
+  - Common cases MUST be simple; rare cases MAY be harder
+  - Higher-order functions (`runServer`, `withResource`) hide orchestration complexity—setup,
+    teardown, error handling—behind minimal hook points; users provide only domain logic
+  - Maximum 500 lines per module (split if exceeded)
+  - Orphan instances MUST NOT exist in library code (only in tests, executables, or Main)
+
+  **Rationale:** Deep modules reduce cognitive load. One module handling complexity beats
+  forcing all consumers to understand it.
+
+  ### IV. Three-Layer Architecture
+
+  Applications MUST separate concerns into three layers, each using the paradigm where it
+  excels.
+
+  **Requirements:**
+  - **Layer 1 (Orchestration)**: `ReaderT Env IO` pattern for configuration, connection pools,
+    logging, and effect interpreters. SHOULD be minimal—push logic to Layers 2 and 3. Hard to
+    test, so integration test only.
+  - **Layer 2 (Capabilities)**: MTL-style typeclasses abstracting domain operations (not
+    infrastructure). Use `HasType`/`AsType` constraints for environment and error composition.
+    Testable via mock implementations.
+  - **Layer 3 (Business Logic)**: Pure functions with no `IO`, no `MonadIO`. All inputs as
+    parameters, all outputs as return values. Testable with QuickCheck and property tests.
+  - Domain logic MUST live in Layer 3. Effects MUST live at application edges (Layer 1).
+  - Mutable state MUST use `TVar`/`MVar` in Env, not `StateT` (wrong exception and concurrency
+    semantics).
+
+  **Rationale:** Pure core enables testing and reasoning. Separating concerns makes code
+  maintainable, testable, and reusable.
+
+  ### V. Polymorphic Handler Pattern
+
+  Servant handlers MUST be polymorphic until the final instantiation point.
+
+  **Requirements:**
+  - Handlers MUST use constraint aliases, not concrete monads
+  - Hoisting MUST happen once at server level, not per-handler
+  - Domain handlers MUST NOT reference `ServerError`—framework translation happens exclusively
+    in the natural transformation
+  - Microservice structure: minimum 3-package pattern
+    - `feature-types/` — Public API, client functions, types
+    - `feature-haxl/` — Haxl data source for integration
+    - `feature-server/` — Servant server implementation
+
+  **Rationale:** Polymorphic handlers are testable in any monad satisfying constraints. Delayed
+  instantiation enables composition without boilerplate.
+
+  ### VI. Total Functions and Railway Programming
+
+  Functions MUST handle all possible inputs explicitly. Partial functions are prohibited.
+
+  **Requirements:**
+  - Partial functions (`head`, `tail`, `fromJust`, `!!`, `read`) MUST NOT be used
+  - Use total alternatives: `listToMaybe`, `NonEmpty`, `fromMaybe`, `readMaybe`
+  - Expected errors MUST be encoded in return types (`Either`, `Maybe`)
+  - Error handling MUST compose via monadic/applicative operations
+  - Error types MUST be specific and actionable, not stringly-typed
+  - Two-layer validation: structural validation at parse boundary (`FromJSON`/`FromHttpApiData`),
+    semantic validation in handlers. Domain error types MUST NOT include cases for structurally
+    invalid input.
+
+  **Rationale:** Partial functions lie about their domain. Total functions make all outcomes
+  explicit with composable error handling.
+
+  ### VII. Exception Safety and No Thunk Bombs
+
+  Exception handling MUST preserve async exception semantics and guarantee resource cleanup.
+  **Imprecise exceptions are FORBIDDEN**—all errors in pure code MUST be visible in the types.
+
+  **The NO THUNK BOMBS Rule:**
+  ```
+  Pure code: NEVER `error`, `throw`, or any imprecise exception
+  Effectful code: NEVER `error`, `throw` — use `throwIO`/`throwM` only
+  ```
+
+  **Requirements:**
+  - **Pure code MUST return errors in types** (`Either`, `Maybe`, `Validation`)
+  - `error` is FORBIDDEN except for truly impossible pattern branches:
+    ```haskell
+    -- ✅ ACCEPTABLE: Impossible case—just inserted, lookup cannot fail
+    let m' = Map.insert k v m
+    case Map.lookup k m' of
+      Nothing -> error "impossible: key was just inserted"
+      Just x  -> use x
+
+    -- ❌ FORBIDDEN: Recoverable error hidden from types
+    validateAge n | n < 0 = error "negative age"
+
+    -- ❌ FORBIDDEN: Use NonEmpty instead of error
+    unsafeHead (x:_) = x
+    unsafeHead []    = error "impossible: caller guaranteed non-empty"
+    ```
+  - `throw` is FORBIDDEN in pure code—it creates hidden failure modes
+  - **Effectful code MUST use `throwIO`/`throwM`**, never `throw` or `error`
+  - `SomeException` MUST NOT be caught directly—use `UnliftIO.Exception` (`tryAny`, `catchAny`)
+  - Resources MUST be managed with `bracket` patterns—cleanup code cannot fail or has its own
+    exception handling
+  - External I/O SHOULD have timeouts
+  - Transient failures SHOULD use exponential backoff with jitter
+  - Exceptions MUST be logged before handling—never swallow silently
+
+  **Quick Reference:**
+
+  | Context | Pattern | Status |
+  |---------|---------|--------|
+  | Pure code, recoverable error | `Either ErrorADT Result` | ✅ Required |
+  | Pure code, impossible branch | `error "impossible: ..."` | ⚠️ Necessary evil* |
+  | Pure code, any other `error` | — | ❌ Forbidden |
+  | Pure code, `throw` | — | ❌ Forbidden |
+  | Effectful code, propagating error | `throwIO`/`throwM` | ✅ Required |
+  | Effectful code, `throw`/`error` | — | ❌ Forbidden |
+
+  *For existing types only. New types/designs SHOULD have impossible states ≈ 0.
+
+  **Unsafe Escape Hatches:**
+
+  `unsafePerformIO` and `unsafeCoerce` are **FORBIDDEN**. They subvert the type system and
+  purity guarantees that make correct-by-construction design possible.
+
+  | Construct | What it subverts | Status |
+  |-----------|------------------|--------|
+  | `unsafePerformIO` | Purity—injects IO into pure code | ❌ Forbidden |
+  | `unsafeCoerce` | Type safety—bypasses all type checking | ❌ Forbidden |
+
+  Any exception to this rule MUST be:
+  1. Thoroughly analyzed for alternatives (can we redesign to avoid it?)
+  2. Balanced against the cost of subverting type safety
+  3. Documented with justification in code comments AND plan.md Complexity Tracking
+  4. Isolated to a single module with `UNSAFE` in the name
+  5. Reviewed by a second pair of eyes
+
+  **Rationale:** Catching `SomeException` masks async exceptions essential for timeouts and
+  shutdown. `bracket` ensures cleanup even on exceptions. Imprecise exceptions hide failure
+  modes from the type system and cause spooky-action-at-a-distance bugs, making code impossible
+  to reason about—they violate "make illegal states unrepresentable." Unsafe escape hatches
+  bypass the entire type-driven correctness strategy.
+
+  ### VIII. Type-First Test-Driven Development
+
+  Types are the first test layer. Tests fill coverage gaps for runtime behavior only. The
+  workflow is: Types → Stubs → Compile → Tests → RED → Commit → Implement → GREEN → Commit.
+
+  **The Iron Law:**
+  ```
+  NO IMPLEMENTATION CODE WITHOUT A FAILING TEST FIRST
+  ```
+  Write implementation before the test? Delete it. Start over. No exceptions.
+
+  **Requirements:**
+  - Types and function signatures MUST be designed first
+  - Stubs (`error "not implemented"`) MUST compile before writing tests
+  - Tests MUST be written with full bodies capturing intent (no placeholders)
+  - Tests MUST fail on stubs before implementation (RED phase)
+  - Commit at RED is REQUIRED—proves tests were written first
+  - Implementation makes tests pass (GREEN phase)
+  - Commit at GREEN completes the cycle
+  - Tests MUST NOT duplicate what types prove—test runtime behavior only:
+    - Don't test: type existence, signatures, exhaustive matching, newtype fields
+    - Do test: validation logic, business rules, error conditions, edge cases, properties
+
+  **Property-Based Testing:**
+  - Algebraic laws MUST be tested via property-based tests
+  - Serialization round-trips MUST be verified (`parse . serialize = id`)
+  - Golden tests MUST protect API contracts and persisted data formats. use hspec-golden-aeson, hspec-golden-serialize, etc.
+  - Golden tests required for: all types consumed by frontend, all persisted types, API
+    response types
+  - `Arbitrary` instances MUST live in the type-defining module, not test/—this preserves
+    encapsulation: auditing `Foo.hs` guarantees all `Foo` values outside the module are
+    properly constructed
+
+  **Rationale:** Test-first forces you to see tests fail, proving they test something. Tests
+  written after implementation pass immediately and prove nothing. Types are compile-time
+  proofs; tests verify runtime behavior types cannot express.
+
+  ### IX. Abstraction Investigation
+
+  Before implementing new functionality, existing abstractions MUST be investigated. Duplication
+  of concepts across the codebase violates DRY and increases maintenance burden.
+
+  **Requirements:**
+  - **Investigation MUST happen during planning**:
+    - Search for existing types, functions, and patterns that solve similar problems
+    - Document found abstractions and their applicability
+    - Justify creating new abstractions when existing ones exist
+  - **Refactoring for semantic fit**:
+    - If an existing abstraction could fit with minor refactoring, the refactor MUST be analyzed
+    - Refactors that enable reuse MUST be tracked (in plan.md Complexity Tracking or as separate tasks)
+    - Trade-offs between refactor scope and new abstraction MUST be documented
+  - **When NOT to reuse**:
+    - Different semantic meaning (same shape, different domain concept)
+    - Coupling would violate module boundaries
+    - Refactor cost exceeds duplication cost (must be justified)
+
+  **Investigation Checklist:**
+  - [ ] Searched for types with similar structure (`Grep` for field names, type signatures)
+  - [ ] Searched for functions with similar behavior
+  - [ ] Checked if existing abstraction can be generalized
+  - [ ] Documented decision: reuse / refactor+reuse / new abstraction
+
+  **Rationale:** Code duplication is a maintenance multiplier. Every duplicated concept must be
+  updated in multiple places, inviting inconsistency. Investigation prevents "same thing,
+  different name" proliferation and surfaces opportunities for principled abstraction.
+
+  ## Development Standards
+
+  ### Code Organization
+
+  **Module Structure:**
+  - Maximum 500 lines per module (split if exceeded)
+  - Explicit export lists required
+  - Types in dedicated modules when shared across features
+  - Internal modules for implementation details
+
+  **Naming Conventions:**
+  - Types: PascalCase
+  - Functions: camelCase
+  - Smart constructors: `mk` prefix (`mkEmail`, `mkUserId`)
+  - Predicates: `is`/`has` prefix
+  - Conversions: `to`/`from` (`emailToText`, `textToEmail`)
+  - Type names MUST denote what they ARE (domain concept), not mirror wire format field names:
+    - Good: `TokenLifetime`, `ClientId` (describes the domain concept)
+    - Bad: `ExpiresInField`, `TheClientName` (mirrors JSON field names like `expires_in`)
+
+  **Record Fields:**
+  - Enable `DuplicateRecordFields`, use clean unprefixed field names
+  - Use `NamedFieldPuns` (library) or `OverloadedLabels` with `generic-lens` (application)
+
+  ### Error Handling
+
+  **Error Type Hierarchy:**
+  - Domain errors as sum types (`OrderError`, `ValidationError`)
+  - Specific constructors with relevant context
+  - Error messages MUST suggest remediation when possible
+
+  **Error Boundaries:**
+  - Parse external input at system boundaries
+  - Aggregate errors at handler/controller level
+  - Crash fast for unrecoverable errors (config missing, migration failed)
+
+  ## Quality Gates
+
+  *GATE: All code MUST pass before merge.*
+
+  - [ ] **Types designed first**: Type signatures written before implementations
+  - [ ] **Cardinality analyzed**: Precision ≥ 0.9 for new types
+  - [ ] **No illegal states**: Sum types used for state machines and alternatives
+  - [ ] **Smart constructors**: Validated types constructed only through smart constructors
+  - [ ] **Constructor export policy**: Opaque-by-default for validated/boundary types;
+    constructors can be exported for 100% precise sum types; record constructors may be
+    exported only when precise and stable; otherwise use smart constructors/PatternSynonyms
+  - [ ] **No partial functions**: Total functions in all public APIs
+  - [ ] **No thunk bombs**: No `error`/`throw` in pure code; `throwIO`/`throwM` only in effectful
+  - [ ] **No unsafe escapes**: No `unsafePerformIO`/`unsafeCoerce` (or justified + documented)
+  - [ ] **Pure domain logic**: Business rules testable without IO
+  - [ ] **Layer separation**: Effects in Layer 1, capabilities in Layer 2, pure logic in Layer 3
+  - [ ] **TDD discipline**: RED commit before GREEN commit for new features
+  - [ ] **Property tests**: Laws and invariants tested via properties
+  - [ ] **Abstraction check**: Existing abstractions investigated before creating new ones
+  - [ ] **Build passes**: `cabal build` succeeds without warnings
+  - [ ] **Tests pass**: `cabal test` succeeds
+  - [ ] **Linting clean**: `hlint` reports no issues

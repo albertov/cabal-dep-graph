@@ -53,10 +53,10 @@
       checks = forAllSystems (system:
         let
           pkgs = mkPkgs system;
+          treefmtEval = treefmt-nix.lib.evalModule pkgs (import ./nix/treefmt.nix pkgs);
           project = import ./haskell.nix { inherit pkgs; };
           checks = import ./nix/checks.nix {
-            inherit project pkgs self;
-            treefmt = treefmt-nix;
+            inherit project pkgs self treefmtEval;
           };
         in
         checks
