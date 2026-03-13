@@ -1413,6 +1413,76 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show other
 
+        -- | BLAST_RADIUS-SC-001 (strengthened): multi-direct dependents exact set.
+        -- Star topology: leaf1/leaf2/leaf3 → center (all depend on center).
+        -- blastRadius center must return EXACTLY {leaf1, leaf2, leaf3}.
+        -- Stub returns empty set → fails.
+        it "BLAST_RADIUS-SC-001: star center blast-radius is exactly {leaf1, leaf2, leaf3}" $
+            let piSCenter = mkPI "star-center" ["base"]
+                piSLeaf1 = mkPI "star-leaf1" ["base", "star-center"]
+                piSLeaf2 = mkPI "star-leaf2" ["base", "star-center"]
+                piSLeaf3 = mkPI "star-leaf3" ["base", "star-center"]
+                starPkgs = [piSCenter, piSLeaf1, piSLeaf2, piSLeaf3]
+             in case buildGraph starPkgs of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case blastRadius g (mkPackageName "star-center") of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result ->
+                                brPackages result
+                                    `shouldBe` Set.fromList
+                                        [ mkPackageName "star-leaf1"
+                                        , mkPackageName "star-leaf2"
+                                        , mkPackageName "star-leaf3"
+                                        ]
+
+        -- | BLAST_RADIUS-FR-001 (strengthened): branching/diamond reverse-transitive coverage.
+        -- Diamond topology: diamond-root → diamond-left/diamond-right → diamond-core.
+        -- blastRadius diamond-core must return EXACTLY {diamond-root, diamond-left, diamond-right}.
+        -- Stub returns empty set → fails.
+        it "BLAST_RADIUS-FR-001: diamond-core blast-radius is exactly {diamond-root, diamond-left, diamond-right}" $
+            let piDCore = mkPI "diamond-core" ["base"]
+                piDLeft = mkPI "diamond-left" ["base", "diamond-core"]
+                piDRight = mkPI "diamond-right" ["base", "diamond-core"]
+                piDRoot = mkPI "diamond-root" ["base", "diamond-left", "diamond-right"]
+                diamondPkgs = [piDCore, piDLeft, piDRight, piDRoot]
+             in case buildGraph diamondPkgs of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case blastRadius g (mkPackageName "diamond-core") of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result ->
+                                brPackages result
+                                    `shouldBe` Set.fromList
+                                        [ mkPackageName "diamond-root"
+                                        , mkPackageName "diamond-left"
+                                        , mkPackageName "diamond-right"
+                                        ]
+
+        -- | BLAST_RADIUS-FR-002/SC-004 (strengthened): explicit count with exact set for chain-d.
+        -- chain-d is the root dependency; blast radius = {chain-a, chain-b, chain-c}, count = 3.
+        -- Stub returns empty set and count 0 → both fail.
+        it "BLAST_RADIUS-FR-002/SC-004: chain-d blast-radius has exact set {chain-a,chain-b,chain-c} and brCount == 3" $
+            case buildGraph chainPackages of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case blastRadius g (mkPackageName "chain-d") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            brPackages result
+                                `shouldBe` Set.fromList
+                                    [ mkPackageName "chain-a"
+                                    , mkPackageName "chain-b"
+                                    , mkPackageName "chain-c"
+                                    ]
+                            brCount result `shouldBe` 3
+
 ------------------------------------------------------------------------
 -- Helpers: exhaustive labellers (compiler enforces completeness via
 -- -Wincomplete-uni-patterns)
