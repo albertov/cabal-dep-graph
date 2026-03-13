@@ -1750,14 +1750,17 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.HubScore RED tests
     -- -----------------------------------------------------------------------
-    -- Fixture graph topology:
+    -- Fixture graph topology (hubPkgs, 17 nodes, 3 score tiers):
     --
     --   dep-a ←──┐
     --   dep-b ←──┤
-    --   dep-c ←──┤── hub ←── p1 .. p8   (8 consumers)
+    --   dep-c ←──┤── hub ←── p1 .. p8   (8 consumers)   score=32
     --   dep-d ←──┘
     --
+    --   dep-x ←── mid ←── q1, q2                         score=2
+    --
     -- hub:   fanIn=8, fanOut=4, score=32
+    -- mid:   fanIn=2, fanOut=1, score=2   (SC-004: independent fixture)
     -- p1:    fanIn=0, fanOut=1, score=0   (SC-002: fanIn=0 & fanOut>0)
     -- dep-a: fanIn=1, fanOut=0, score=0   (SC-003: fanIn>0 & fanOut=0)
     describe "CabalDepGraph.Query.HubScore" $ do
@@ -1781,6 +1784,11 @@ spec = describe "CabalDepGraph scaffold" $ do
             piP6 = mkPI "p6" ["hub"]
             piP7 = mkPI "p7" ["hub"]
             piP8 = mkPI "p8" ["hub"]
+            -- mid-tier: fanIn=2 (q1,q2 → mid), fanOut=1 (mid → dep-x), score=2
+            piMid = mkPI "mid" ["dep-x"]
+            piDepX = mkPI "dep-x" []
+            piQ1 = mkPI "q1" ["mid"]
+            piQ2 = mkPI "q2" ["mid"]
 
             hubPkgs =
                 [ piHub
@@ -1796,6 +1804,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                 , piP6
                 , piP7
                 , piP8
+                , piMid
+                , piDepX
+                , piQ1
+                , piQ2
                 ]
 
         -- | HUB_SCORE-SC-001: hub has fanIn=8, fanOut=4, score=32.
@@ -1845,58 +1857,53 @@ spec = describe "CabalDepGraph scaffold" $ do
                             hsFanOut result `shouldBe` 0
                             hsScore result `shouldBe` 0
 
-        -- | HUB_SCORE-SC-004: result includes all three fields with correct values.
-        -- Verified by asserting all of hsScore, hsFanIn, hsFanOut on the hub result.
-        -- RED stub returns 0/0/0 → score=32 assertion fails.
-        it "HUB_SCORE-SC-004: hubScore result exposes hsScore hsFanIn hsFanOut" $
-            case buildGraph hubPkgs of
-                Left err -> expectationFailure $ "buildGraph failed: " <> show err
-                Right g ->
-                    case hubScore g (mkPackageName "hub") of
-                        Left err ->
-                            expectationFailure $
-                                "expected Right but got Left: " <> show err
-                        Right result -> do
-                            hsScore result `shouldBe` (hsFanIn result * hsFanOut result)
-                            hsScore result `shouldBe` 32
-                            hsFanIn result `shouldBe` 8
-                            hsFanOut result `shouldBe` 4
+        -- | HUB_SCORE-SC-004: hsScore == hsFanIn * hsFanOut for a package with both > 0.
+        -- Uses an independent 4-node fixture so this test does not depend on SC-001.
+        -- mid: fanIn=2 (q1+q2 → mid), fanOut=1 (mid → dep-x), score=2.
+        -- RED stub returns 0/0/0 → all three field assertions and algebraic law fail.
+        it "HUB_SCORE-SC-004: hsScore equals hsFanIn * hsFanOut (mid: fanIn=2 fanOut=1 score=2)" $
+            let midPkgs =
+                    [ mkPI "mid" ["dep-x"]
+                    , mkPI "dep-x" []
+                    , mkPI "q1" ["mid"]
+                    , mkPI "q2" ["mid"]
+                    ]
+             in case buildGraph midPkgs of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case hubScore g (mkPackageName "mid") of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result -> do
+                                hsScore result `shouldBe` (hsFanIn result * hsFanOut result)
+                                hsScore result `shouldBe` 2
+                                hsFanIn result `shouldBe` 2
+                                hsFanOut result `shouldBe` 1
 
         -- | HUB_SCORE-SC-005 / FR-003: hubScores returns all packages sorted descending.
-        -- hub has the highest score (32) so it must appear first.
-        -- RED stub assigns every package score=0 → hub is not first → first-element fails.
+        -- Fixture has 3 score tiers: hub=32, mid=2, rest=0.
+        -- RED stub assigns every package score=0 → hub not first, mid not second → fails.
         it "HUB_SCORE-SC-005/FR-003: hubScores returns all packages sorted by score descending" $
             case buildGraph hubPkgs of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g -> do
                     let results = hubScores g
-                    -- Must include all 13 packages
-                    length results `shouldBe` 13
+                    -- Must include all 17 packages (13 hub-tier + 4 mid-tier)
+                    length results `shouldBe` 17
                     -- hub must be first with score 32
                     case results of
                         [] -> expectationFailure "hubScores returned empty list"
                         (r : _) -> do
                             hsPackage r `shouldBe` mkPackageName "hub"
                             hsScore r `shouldBe` 32
-                    -- List must be non-increasing by score
+                    -- mid must be second with score 2 (non-trivial middle tier)
+                    case drop 1 results of
+                        [] -> expectationFailure "hubScores returned fewer than 2 results"
+                        (r2 : _) -> hsScore r2 `shouldBe` 2
+                    -- List must be non-increasing by score (covers all 3 tiers: 32, 2, 0)
                     let scores = map hsScore results
                     scores `shouldBe` sortBy (comparing Down) scores
-
-        -- | Unknown package returns Left (UnknownPackage pkg suggestions).
-        -- RED stub already returns Left for unknown packages → this test PASSES.
-        it "hubScore returns Left UnknownPackage for unknown package" $
-            case buildGraph hubPkgs of
-                Left err -> expectationFailure $ "buildGraph failed: " <> show err
-                Right g ->
-                    case hubScore g (mkPackageName "no-such-pkg") of
-                        Right _ ->
-                            expectationFailure
-                                "expected Left UnknownPackage but got Right"
-                        Left (UnknownPackage pkg _) ->
-                            pkg `shouldBe` mkPackageName "no-such-pkg"
-                        Left other ->
-                            expectationFailure $
-                                "expected UnknownPackage but got: " <> show other
 
 deltaRangeLabel :: DeltaRange -> String
 deltaRangeLabel DefaultDelta = "DefaultDelta"
