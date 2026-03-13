@@ -4,7 +4,6 @@ import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
-import Prelude hiding (readFile)
 import CabalDepGraph.Output.Types (
     ColorMode (..),
     OutputFormat (..),
@@ -51,14 +50,15 @@ import Control.Monad (forM_)
 import Data.ByteString.Char8 qualified as BC8
 import Data.Either (isLeft, isRight)
 import Data.List (isSuffixOf)
-import Data.Set qualified as Set
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
 import System.Directory (doesDirectoryExist, doesFileExist)
 import System.Process (readProcess)
 import Test.Hspec
+import Prelude hiding (readFile)
 
 main :: IO ()
 main = hspec spec
@@ -574,7 +574,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
             T.null (unRev rev) `shouldBe` False
 
-    -- | cabal-graph-9mb.12.1: map-backed mock GitOps (RED refined — final)
+    -- \| cabal-graph-9mb.12.1: map-backed mock GitOps (RED refined — final)
     describe "CabalDepGraph.Git.Mock" $ do
         let rev1 = mkRev "rev1"
             rev2 = mkRev "rev2"
@@ -590,8 +590,8 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Non-.cabal files — must NOT appear in listFiles output.
             -- Suffix edge cases: wrong extension, cabal as non-final suffix.
             pathReadme = "pkg/README.md"
-            pathFakeMd = "pkg/fake.cabal.md"   -- ends in .md, NOT .cabal
-            pathCabalTxt = "pkg/cabal.txt"     -- ends in .txt, NOT .cabal
+            pathFakeMd = "pkg/fake.cabal.md" -- ends in .md, NOT .cabal
+            pathCabalTxt = "pkg/cabal.txt" -- ends in .txt, NOT .cabal
             bytesReadme = BC8.pack "# foo\nA package.\n"
             bytesFakeMd = BC8.pack "not a cabal file\n"
             bytesCabalTxt = BC8.pack "also not a cabal file\n"

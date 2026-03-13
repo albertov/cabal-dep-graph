@@ -16,8 +16,9 @@ module CabalDepGraph.Git.Mock (
 import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Types (Rev)
 import Data.ByteString (ByteString)
+import Data.List (isSuffixOf)
 import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Prelude hiding (readFile)
 
 ------------------------------------------------------------------------
@@ -39,22 +40,17 @@ data GitMockError
     deriving (Show, Eq)
 
 ------------------------------------------------------------------------
--- Smart constructor (intentionally wrong stubs — RED phase)
+-- Smart constructor
 ------------------------------------------------------------------------
 
 {- | Build a 'GitOps' backed by a pure map from @(Rev, FilePath)@ to
 'ByteString'.
 
-Intentional RED stubs:
-
-* 'listFiles' — always returns @Right []@ regardless of the map contents
-  (should return the files for the requested rev).
-* 'readFile'  — always returns @Right mempty@ for existing keys instead of
-  the actual bytes (should return the stored 'ByteString').
-* Missing-key — returns @Left (MockKeyNotFound ...)@ (this part is correct so
-  the missing-key test stays RED because the test asserts the specific
-  constructor and the stub will raise an unrelated wrong answer for hit paths).
-* 'mergeBase' / 'logCabalCommits' — return @Left@ stubs immediately.
+* 'listFiles' — returns all paths whose key rev matches and whose
+  'FilePath' ends with @\".cabal\"@.
+* 'readFile'  — returns the exact stored 'ByteString' for an existing
+  @(rev, path)@ key, or @Left (MockKeyNotFound rev path)@ when absent.
+* 'mergeBase' / 'logCabalCommits' — unsupported; return @Left@ immediately.
 
 GRAPH_CONSTRUCTION-FR-001 / GRAPH_CONSTRUCTION-FR-002
 -}
@@ -67,20 +63,26 @@ mockGitOps store =
         , logCabalCommits = \_from _to -> Left MockLogUnsupported
         }
 
-{- | Intentionally wrong: always returns @[]@ regardless of map contents.
+{- | Return all '.cabal' paths stored for the requested revision.
 
-RED: tests expecting per-rev file lists will fail.
+Filters map keys by (1) matching @rev@ and (2) having a @\".cabal\"@ suffix.
+The result is in unspecified order — callers should treat it as a set.
 -}
 mockListFiles :: Map (Rev, FilePath) ByteString -> Rev -> Either GitMockError [FilePath]
-mockListFiles _store _rev = Right []
+mockListFiles store rev =
+    Right
+        [ path
+        | (r, path) <- Map.keys store
+        , r == rev
+        , ".cabal" `isSuffixOf` path
+        ]
 
-{- | Intentionally wrong: returns @mempty@ for found keys instead of actual bytes.
+{- | Return the exact bytes stored for @(rev, path)@, or 'MockKeyNotFound'.
 
-RED: tests expecting exact byte content will fail for existing keys.
-Missing keys correctly return @Left (MockKeyNotFound rev path)@.
+Performs a single map lookup — no fallback, no default.
 -}
 mockReadFile :: Map (Rev, FilePath) ByteString -> Rev -> FilePath -> Either GitMockError ByteString
 mockReadFile store rev path =
     case Map.lookup (rev, path) store of
         Nothing -> Left (MockKeyNotFound rev path)
-        Just _bytes -> Right mempty -- intentionally wrong: should be `Right bytes`
+        Just bytes -> Right bytes
