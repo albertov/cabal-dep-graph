@@ -55,7 +55,7 @@
           pkgs = mkPkgs system;
           project = import ./haskell.nix { inherit pkgs; };
           checks = import ./nix/checks.nix {
-            inherit project system;
+            inherit project pkgs self;
             treefmt = treefmt-nix;
           };
         in
@@ -66,7 +66,7 @@
         let
           pkgs = mkPkgs system;
           project = import ./haskell.nix { inherit pkgs; };
-          flake = project.flake {};
+          flake = project.flake { };
         in
         flake.packages // {
           default = flake.packages."cabal-dep-graph:exe:cabal-dep-graph" or (builtins.head (builtins.attrValues flake.packages));

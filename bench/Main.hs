@@ -4,9 +4,9 @@ import Criterion.Main
 
 main :: IO ()
 main =
-  defaultMain
-    [ bgroup
-        "scaffold"
-        [ bench "placeholder" $ nf (+ 1) (0 :: Int)
+    defaultMain
+        [ bgroup
+            "scaffold"
+            [ bench "placeholder" $ nf (+ 1) (0 :: Int)
+            ]
         ]
-    ]

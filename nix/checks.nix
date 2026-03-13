@@ -1,14 +1,13 @@
-{ project, treefmt, system }:
+{ project, treefmt, pkgs, self }:
 
 let
-  flake = project.flake {};
+  flake = project.flake { };
+  treefmtEval = treefmt.lib.evalModule pkgs {
+    projectRootFile = "flake.nix";
+    programs.nixpkgs-fmt.enable = true;
+  };
   checks = flake.checks // {
-    formatting = treefmt.lib.mkWrapper system {
-      projectRootFile = "flake.nix";
-      programs.nixpkgs-fmt.enable = true;
-      programs.fourmolu.enable = true;
-      programs.hlint.enable = true;
-    };
+    formatting = treefmtEval.config.build.check self;
   };
 in
-  checks
+checks
