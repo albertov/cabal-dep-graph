@@ -1962,7 +1962,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                  in allTargets `Set.isSubsetOf` keys
 
         -- \| BLAST_RADIUS-QA-001: brCount == Set.size brPackages; queried node not in brPackages;
-        -- \| if incomingCount == 0 then blast radius is empty.
+        -- \| if incomingCount == 0 then blast radius is empty;
+        -- \| BLAST_RADIUS-QA-001: brCount >= incomingCount (lower-bound: direct dependents are subset of blast radius).
         prop "BLAST_RADIUS-QA-001: blast radius count consistent and isolated node has empty radius" $
             QC.forAll genDagFixture $ \(g, names) ->
                 QC.forAll (QC.elements names) $ \pkg ->
@@ -1974,7 +1975,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 isolatedOk =
                                     incomingCount g pkg /= 0
                                         || Set.null (brPackages result)
-                             in countOk && notSelf && isolatedOk
+                                -- BLAST_RADIUS-QA-001: lower-bound check — blast radius must include
+                                -- at least as many packages as there are direct incoming dependents.
+                                lowerBoundOk = brCount result >= incomingCount g pkg
+                             in countOk && notSelf && isolatedOk && lowerBoundOk
 
         -- \| DEPTH-QA-001: graphDepth result non-negative and <= node count - 1.
         prop "DEPTH-QA-001: graph depth is non-negative and bounded by package count minus 1" $
@@ -1984,7 +1988,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                     d = drDepth result
                  in d >= 0 && d <= max 0 (nodeCount - 1)
 
-        -- \| HUB_SCORE-QA-001: hub score non-negative; if fanIn==0 || fanOut==0 then score==0.
+        -- \| HUB_SCORE-QA-001: hub score non-negative; if fanIn==0 || fanOut==0 then score==0;
+        -- \| HUB_SCORE-QA-001: explicit product-law check: hsScore == hsFanIn * hsFanOut.
         prop "HUB_SCORE-QA-001: hub score non-negative and zero when fan-in or fan-out is zero" $
             QC.forAll genDagFixture $ \(g, names) ->
                 QC.forAll (QC.elements names) $ \pkg ->
@@ -1995,10 +2000,13 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 zeroWhenNoFan =
                                     (hsFanIn result == 0 || hsFanOut result == 0)
                                         `implies` (hsScore result == 0)
-                             in scoreNonNeg && zeroWhenNoFan
+                                -- HUB_SCORE-QA-001: explicit product-law check.
+                                productLaw = hsScore result == hsFanIn result * hsFanOut result
+                             in scoreNonNeg && zeroWhenNoFan && productLaw
 
         -- \| WHY_DEPENDS-QA-001: every returned path starts at src, ends at tgt, is simple;
-        -- \| for src==tgt, returns exactly [[src]].
+        -- \| for src==tgt, returns exactly [[src]];
+        -- \| WHY_DEPENDS-QA-001: each consecutive pair in every path must be a real graph edge.
         prop "WHY_DEPENDS-QA-001: dependency paths are valid simple src->tgt paths" $
             QC.forAll genDagFixture $ \(g, names) ->
                 QC.forAll (QC.elements names) $ \src ->
@@ -2010,6 +2018,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     selfOk =
                                         src /= tgt
                                             || paths == [[src]]
+                                    -- WHY_DEPENDS-QA-001: adjacency-step validity — every consecutive
+                                    -- pair (u, v) in each path must correspond to a real graph edge.
                                     pathsOk =
                                         all
                                             ( \p ->
@@ -2017,6 +2027,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                                     && head p == src
                                                     && last p == tgt
                                                     && isSimplePath p
+                                                    && pathHasValidEdges g p
                                             )
                                             (if src == tgt then [] else paths)
                                  in selfOk && pathsOk
@@ -2050,6 +2061,19 @@ incomingCount g target =
 -- | Check that a path visits no package more than once.
 isSimplePath :: [PackageName] -> Bool
 isSimplePath path = length path == Set.size (Set.fromList path)
+
+{- | WHY_DEPENDS-QA-001: validate that every consecutive pair (u, v) in a path
+corresponds to a real directed edge in the graph (i.e., v ∈ outgoingDeps g u).
+
+Returns 'True' iff every adjacency step is a valid graph edge.
+-}
+pathHasValidEdges :: DepGraph -> [PackageName] -> Bool
+pathHasValidEdges _ [] = True
+pathHasValidEdges _ [_] = True
+pathHasValidEdges g (u : v : rest) =
+    case outgoingDeps g u of
+        Nothing -> False
+        Just deps -> (v `Set.member` deps) && pathHasValidEdges g (v : rest)
 
 -- | Logical implication helper for property assertions.
 implies :: Bool -> Bool -> Bool
