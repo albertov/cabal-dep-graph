@@ -1,37 +1,49 @@
-module CabalDepGraph.Score.Types
-    ( -- * RippleScore
-      RippleScore
-    , mkRippleScore
-    , unRippleScore
-      -- * BlastRadiusResult
-    , BlastRadiusResult (..)
-    , mkBlastRadiusResult
-      -- * WhyDependsResult
-    , WhyDependsResult (..)
-    , mkWhyDependsResult
-      -- * DepWeightResult
-    , DepWeightResult (..)
-    , mkDepWeightResult
-      -- * DepthResult
-    , DepthResult (..)
-    , mkDepthResult
-      -- * HubScoreResult
-    , HubScoreResult (..)
-    , mkHubScoreResult
-      -- * RippleScoreResult
-    , RippleScoreResult (..)
-    , mkRippleScoreResult
-      -- * RippleReportRow
-    , RippleReportRow (..)
-      -- * ReportSummary
-    , ReportSummary (..)
-      -- * RippleReportResult
-    , RippleReportResult (..)
-    , mkRippleReportResult
-    ) where
+module CabalDepGraph.Score.Types (
+    -- * RippleScore
+    RippleScore,
+    mkRippleScore,
+    unRippleScore,
 
-import CabalDepGraph.Types (ModuleCount, PackageName)
+    -- * BlastRadiusResult
+    BlastRadiusResult (..),
+    mkBlastRadiusResult,
+
+    -- * WhyDependsResult
+    WhyDependsResult (..),
+    mkWhyDependsResult,
+
+    -- * DepWeightResult
+    DepWeightResult (..),
+    mkDepWeightResult,
+
+    -- * DepthResult
+    DepthResult (..),
+    mkDepthResult,
+
+    -- * HubScoreResult
+    HubScoreResult (..),
+    mkHubScoreResult,
+
+    -- * RippleScoreResult
+    RippleScoreResult (..),
+    mkRippleScoreResult,
+
+    -- * RippleReportRow
+    RippleReportRow (..),
+
+    -- * ReportSummary
+    ReportSummary (..),
+
+    -- * RippleReportResult
+    RippleReportResult (..),
+    mkRippleReportResult,
+) where
+
+import CabalDepGraph.Types (ModuleCount, PackageName, mkModuleCount, unModuleCount, unPackageName)
+import Data.List (sortBy)
+import Data.Ord (Down (..))
 import Data.Set (Set)
+import qualified Data.Set as Set
 
 ------------------------------------------------------------------------
 -- RippleScore
@@ -40,10 +52,8 @@ import Data.Set (Set)
 newtype RippleScore = RippleScore Int
     deriving (Show, Eq, Ord)
 
--- RED stub: intentionally does NOT clamp negatives (tests will catch this)
-{-# ANN mkRippleScore ("HLint: ignore Eta reduce" :: String) #-}
 mkRippleScore :: Int -> RippleScore
-mkRippleScore n = RippleScore n
+mkRippleScore n = RippleScore (max 0 n)
 
 unRippleScore :: RippleScore -> Int
 unRippleScore (RippleScore n) = n
@@ -54,17 +64,17 @@ unRippleScore (RippleScore n) = n
 
 -- | BLAST_RADIUS-FR-002
 data BlastRadiusResult = BlastRadiusResult
-    { brPackage  :: !PackageName
-    , brCount    :: !Int
+    { brPackage :: !PackageName
+    , brCount :: !Int
     , brPackages :: !(Set PackageName)
-    } deriving (Show, Eq)
+    }
+    deriving (Show, Eq)
 
--- RED stub: intentionally does NOT derive brCount from Set.size (tests will catch this)
 mkBlastRadiusResult :: PackageName -> Set PackageName -> BlastRadiusResult
 mkBlastRadiusResult pkg pkgs =
     BlastRadiusResult
-        { brPackage  = pkg
-        , brCount    = 0
+        { brPackage = pkg
+        , brCount = Set.size pkgs
         , brPackages = pkgs
         }
 
@@ -74,18 +84,19 @@ mkBlastRadiusResult pkg pkgs =
 
 -- | WHY_DEPENDS-FR-001
 data WhyDependsResult = WhyDependsResult
-    { wdSource    :: !PackageName
-    , wdTarget    :: !PackageName
-    , wdPaths     :: ![[PackageName]]
+    { wdSource :: !PackageName
+    , wdTarget :: !PackageName
+    , wdPaths :: ![[PackageName]]
     , wdTruncated :: !Bool
-    } deriving (Show, Eq)
+    }
+    deriving (Show, Eq)
 
 mkWhyDependsResult :: PackageName -> PackageName -> [[PackageName]] -> Bool -> WhyDependsResult
 mkWhyDependsResult src tgt paths truncated =
     WhyDependsResult
-        { wdSource    = src
-        , wdTarget    = tgt
-        , wdPaths     = paths
+        { wdSource = src
+        , wdTarget = tgt
+        , wdPaths = paths
         , wdTruncated = truncated
         }
 
@@ -95,20 +106,20 @@ mkWhyDependsResult src tgt paths truncated =
 
 -- | DEP_WEIGHT-FR-002
 data DepWeightResult = DepWeightResult
-    { dwPackage         :: !PackageName
-    , dwTotalWeight     :: !ModuleCount
+    { dwPackage :: !PackageName
+    , dwTotalWeight :: !ModuleCount
     , dwDependencyCount :: !Int
-    , dwBreakdown       :: ![(PackageName, ModuleCount)]
-    } deriving (Show, Eq)
+    , dwBreakdown :: ![(PackageName, ModuleCount)]
+    }
+    deriving (Show, Eq)
 
--- RED stub: intentionally does NOT derive total from breakdown (tests will catch this)
 mkDepWeightResult :: PackageName -> [(PackageName, ModuleCount)] -> DepWeightResult
 mkDepWeightResult pkg breakdown =
     DepWeightResult
-        { dwPackage         = pkg
-        , dwTotalWeight     = error "mkDepWeightResult: not implemented"
-        , dwDependencyCount = 0
-        , dwBreakdown       = breakdown
+        { dwPackage = pkg
+        , dwTotalWeight = mkModuleCount (sum (map (unModuleCount . snd) breakdown))
+        , dwDependencyCount = length breakdown
+        , dwBreakdown = breakdown
         }
 
 ------------------------------------------------------------------------
@@ -117,17 +128,16 @@ mkDepWeightResult pkg breakdown =
 
 -- | DEPTH-FR-001
 data DepthResult = DepthResult
-    { drDepth        :: !Int
+    { drDepth :: !Int
     , drCriticalPath :: ![PackageName]
-    } deriving (Show, Eq)
+    }
+    deriving (Show, Eq)
 
--- RED stub: intentionally does NOT compute edges as length - 1 and does NOT
--- preserve the critical path (tests will catch both failures)
 mkDepthResult :: [PackageName] -> DepthResult
-mkDepthResult _path =
+mkDepthResult path =
     DepthResult
-        { drDepth        = 0
-        , drCriticalPath = []
+        { drDepth = max 0 (length path - 1)
+        , drCriticalPath = path
         }
 
 ------------------------------------------------------------------------
@@ -137,19 +147,19 @@ mkDepthResult _path =
 -- | HUB_SCORE-FR-002
 data HubScoreResult = HubScoreResult
     { hsPackage :: !PackageName
-    , hsScore   :: !Int
-    , hsFanIn   :: !Int
-    , hsFanOut  :: !Int
-    } deriving (Show, Eq)
+    , hsScore :: !Int
+    , hsFanIn :: !Int
+    , hsFanOut :: !Int
+    }
+    deriving (Show, Eq)
 
--- RED stub: intentionally does NOT derive hsScore = fanIn * fanOut (tests will catch this)
 mkHubScoreResult :: PackageName -> Int -> Int -> HubScoreResult
 mkHubScoreResult pkg fanIn fanOut =
     HubScoreResult
         { hsPackage = pkg
-        , hsScore   = 0
-        , hsFanIn   = fanIn
-        , hsFanOut  = fanOut
+        , hsScore = fanIn * fanOut
+        , hsFanIn = fanIn
+        , hsFanOut = fanOut
         }
 
 ------------------------------------------------------------------------
@@ -158,21 +168,20 @@ mkHubScoreResult pkg fanIn fanOut =
 
 -- | RIPPLE_SCORE-FR-002
 data RippleScoreResult = RippleScoreResult
-    { rsPackage          :: !PackageName
-    , rsScore            :: !RippleScore
+    { rsPackage :: !PackageName
+    , rsScore :: !RippleScore
     , rsBlastRadiusCount :: !Int
-    , rsTopContributors  :: ![(PackageName, ModuleCount)]
-    } deriving (Show, Eq)
+    , rsTopContributors :: ![(PackageName, ModuleCount)]
+    }
+    deriving (Show, Eq)
 
--- RED stub: intentionally does NOT derive score/count from contributors and does
--- NOT preserve top contributors list (tests will catch all failures)
 mkRippleScoreResult :: PackageName -> [(PackageName, ModuleCount)] -> RippleScoreResult
-mkRippleScoreResult pkg _contributors =
+mkRippleScoreResult pkg contributors =
     RippleScoreResult
-        { rsPackage          = pkg
-        , rsScore            = RippleScore 0
-        , rsBlastRadiusCount = 0
-        , rsTopContributors  = []
+        { rsPackage = pkg
+        , rsScore = mkRippleScore (sum (map (unModuleCount . snd) contributors))
+        , rsBlastRadiusCount = length contributors
+        , rsTopContributors = contributors
         }
 
 ------------------------------------------------------------------------
@@ -181,13 +190,14 @@ mkRippleScoreResult pkg _contributors =
 
 -- | RIPPLE_REPORT-FR-001
 data RippleReportRow = RippleReportRow
-    { rrName        :: !PackageName
+    { rrName :: !PackageName
     , rrRippleScore :: !RippleScore
     , rrBlastRadius :: !Int
-    , rrModules     :: !ModuleCount
-    , rrFanIn       :: !Int
-    , rrFanOut      :: !Int
-    } deriving (Show, Eq)
+    , rrModules :: !ModuleCount
+    , rrFanIn :: !Int
+    , rrFanOut :: !Int
+    }
+    deriving (Show, Eq)
 
 ------------------------------------------------------------------------
 -- ReportSummary
@@ -196,10 +206,11 @@ data RippleReportRow = RippleReportRow
 -- | RIPPLE_REPORT-FR-002
 data ReportSummary = ReportSummary
     { rsTotalPackages :: !Int
-    , rsTotalEdges    :: !Int
-    , rsGraphDepth    :: !Int
-    , rsTotalRipple   :: !RippleScore
-    } deriving (Show, Eq)
+    , rsTotalEdges :: !Int
+    , rsGraphDepth :: !Int
+    , rsTotalRipple :: !RippleScore
+    }
+    deriving (Show, Eq)
 
 ------------------------------------------------------------------------
 -- RippleReportResult
@@ -207,14 +218,17 @@ data ReportSummary = ReportSummary
 
 data RippleReportResult = RippleReportResult
     { rrSummary :: !ReportSummary
-    , rrRows    :: ![RippleReportRow]
-    } deriving (Show, Eq)
+    , rrRows :: ![RippleReportRow]
+    }
+    deriving (Show, Eq)
 
--- RED stub: intentionally does NOT sort rows by descending ripple score and does
--- NOT preserve the summary (tests will catch both failures)
 mkRippleReportResult :: ReportSummary -> [RippleReportRow] -> RippleReportResult
-mkRippleReportResult _summary rows =
+mkRippleReportResult summary rows =
     RippleReportResult
-        { rrSummary = ReportSummary 0 0 0 (RippleScore 0)
-        , rrRows    = rows
+        { rrSummary = summary
+        , rrRows = sortBy rowOrd rows
         }
+  where
+    rowOrd a b =
+        compare (Down (rrRippleScore a)) (Down (rrRippleScore b))
+            <> compare (unPackageName (rrName a)) (unPackageName (rrName b))
