@@ -46,6 +46,7 @@ import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
+import CabalDepGraph.Lint (checkLint, checkLintDelta, validateLintConfig)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
@@ -74,6 +75,8 @@ import CabalDepGraph.Types (
     DeltaRange (..),
     EvolutionPoint (..),
     EvolutionRange (..),
+    LintConfig (..),
+    LintViolation (..),
     PackageInfo (..),
     PackageName,
     ParseError (..),
@@ -5416,6 +5419,49 @@ spec = describe "CabalDepGraph scaffold" $ do
                     it ("ExplicitBase " <> b <> " returns (base, HEAD)") $
                         resolveDeltaRange noMergeOps (ExplicitBase (mkRev (T.pack b)))
                             `shouldBe` Right (mkRev (T.pack b), mkRev "HEAD")
+
+    -- | OUTPUT_MODES-FR-006, OUTPUT_MODES-FR-007, OUTPUT_MODES-EDGE-002
+    describe "CabalDepGraph.Lint" $ do
+        let mkReport core api util =
+              mkRippleReportResult
+                (ReportSummary 3 2 4 (mkRippleScore (core + api + util)))
+                [ RippleReportRow (mkPackageName "core-types") (mkRippleScore core) 8 (mkModuleCount 40) 3 5
+                , RippleReportRow (mkPackageName "api")        (mkRippleScore api) 5 (mkModuleCount 20) 2 3
+                , RippleReportRow (mkPackageName "util")       (mkRippleScore util) 3 (mkModuleCount 10) 1 2
+                ]
+
+        -- | OUTPUT_MODES-SC-012: "WHEN ripple-report --lint --max-ripple-score=500 and all packages score below 500 THEN exit code is 0"
+        it "OUTPUT_MODES-SC-012: checkLint returns no violations when all ripple scores are under threshold" $ do
+          let cfg = LintConfig (Just 500) Nothing Nothing Nothing
+              report = mkReport 400 350 120
+          checkLint cfg report `shouldBe` []
+
+        -- | OUTPUT_MODES-SC-013: "WHEN ripple-report --lint --max-ripple-score=500 and core-types scores 600 THEN exit code is non-zero and output identifies the violating package"
+        it "OUTPUT_MODES-SC-013: checkLint returns violating package when ripple score exceeds threshold" $ do
+          let cfg = LintConfig (Just 500) Nothing Nothing Nothing
+              report = mkReport 600 350 120
+          checkLint cfg report `shouldBe`
+            [LintViolation (mkPackageName "core-types") "ripple-score" 600 500]
+
+        -- | OUTPUT_MODES-SC-014: "WHEN ripple-report --delta --lint --max-increase=10 and maximum increase is 5 THEN exit code is 0"
+        it "OUTPUT_MODES-SC-014: checkLintDelta returns no violations when maximum increase is within threshold" $ do
+          let cfg = LintConfig Nothing Nothing Nothing (Just 10)
+              baseReport = mkReport 300 120 80
+              headReport = mkReport 305 125 89
+          checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
+
+        -- | OUTPUT_MODES-SC-015: "WHEN ripple-report --delta --lint --max-increase=10 and core-types increased by 25 THEN exit code is non-zero and output identifies the violating package and delta"
+        it "OUTPUT_MODES-SC-015: checkLintDelta returns violation with increase delta when package exceeds max-increase" $ do
+          let cfg = LintConfig Nothing Nothing Nothing (Just 10)
+              baseReport = mkReport 300 120 80
+              headReport = mkReport 325 125 89
+          checkLintDelta cfg (Delta baseReport headReport) `shouldBe`
+            [LintViolation (mkPackageName "core-types") "ripple-score-increase" 25 10]
+
+        -- | OUTPUT_MODES-EDGE-002 / OUTPUT_MODES-SC-019: "WHEN --lint is provided without any --max-* threshold THEN parser exits non-zero with an error listing threshold options"
+        it "OUTPUT_MODES-SC-019: validateLintConfig rejects lint config without any threshold" $
+          validateLintConfig (LintConfig Nothing Nothing Nothing Nothing)
+            `shouldBe` Left LintWithoutThresholds
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
