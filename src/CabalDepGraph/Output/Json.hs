@@ -64,7 +64,7 @@ renderBlastRadiusResult r =
 
 {- | Render a 'WhyDependsResult' as a JSON object.
 
-Schema: @{ "source": String, "target": String, "paths": [[String]], "truncated": Bool }@
+Schema: @{ "source": String, "target": String, "paths": [[String]], "truncated": Bool, "truncatedCount": Int }@
 
 OUTPUT_MODES-FR-003 / OUTPUT_MODES-SC-006
 -}
@@ -76,6 +76,7 @@ renderWhyDependsResult r =
         , "paths"
             .= map (map unPackageName) (wdPaths r)
         , "truncated" .= wdTruncated r
+        , "truncatedCount" .= wdTruncatedCount r
         ]
 
 {- | Render a 'DepthResult' as a JSON object.

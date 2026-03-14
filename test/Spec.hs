@@ -693,26 +693,26 @@ spec = describe "CabalDepGraph scaffold" $ do
             it "preserves source package" $
                 let src = mkPackageName "src"
                     tgt = mkPackageName "tgt"
-                    result = mkWhyDependsResult src tgt [] False
+                    result = mkWhyDependsResult src tgt [] False 0
                  in wdSource result `shouldBe` src
 
             it "preserves target package" $
                 let src = mkPackageName "src"
                     tgt = mkPackageName "tgt"
-                    result = mkWhyDependsResult src tgt [] False
+                    result = mkWhyDependsResult src tgt [] False 0
                  in wdTarget result `shouldBe` tgt
 
             it "preserves provided paths" $
                 let src = mkPackageName "src"
                     tgt = mkPackageName "tgt"
                     paths = [[mkPackageName "src", mkPackageName "mid", mkPackageName "tgt"]]
-                    result = mkWhyDependsResult src tgt paths False
+                    result = mkWhyDependsResult src tgt paths False 0
                  in wdPaths result `shouldBe` paths
 
             it "preserves truncated flag" $
                 let src = mkPackageName "src"
                     tgt = mkPackageName "tgt"
-                    result = mkWhyDependsResult src tgt [] True
+                    result = mkWhyDependsResult src tgt [] True 0
                  in wdTruncated result `shouldBe` True
 
     describe "CabalDepGraph.Git" $ do
@@ -1957,9 +1957,95 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show other
 
+        -- WHY_DEPENDS-EDGE-003 / WHY_DEPENDS-SC-008: path explosion guard
+        -- -----------------------------------------------------------------------
+        -- Build a graph with >100 distinct paths (source → 101 intermediates → target).
+        -- Assert the query caps returned paths at 100, sets wdTruncated=True,
+        -- and wdTruncatedCount > 0.
+        -- RED: no cap implemented → wdPaths length > 100, wdTruncated=False, wdTruncatedCount=0.
+        describe "WHY_DEPENDS-EDGE-003: path explosion guard" $ do
+            let mkPI_edge name deps =
+                    mkPackageInfo
+                        (mkPackageName name)
+                        (T.unpack name <> ".cabal")
+                        (Set.fromList (map mkPackageName deps))
+                        (mkModuleCount 0)
+
+                -- source depends on inter-0..inter-100, each inter-N depends on target.
+                -- This yields 101 distinct simple paths from source to target.
+                source = "explosion-source" :: T.Text
+                target = "explosion-target" :: T.Text
+                intermediates = ["explosion-inter-" <> T.pack (show (n :: Int)) | n <- [0 .. 100]]
+                piTarget = mkPI_edge target []
+                piSource = mkPI_edge source (target : intermediates)
+                piInters = [mkPI_edge i [target] | i <- intermediates]
+                allPkgs = piSource : piTarget : piInters
+                graphE = buildGraph allPkgs
+
+            it "WHY_DEPENDS-EDGE-003: length wdPaths == 100 (capped)" $
+                case graphE of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case whyDepends g (mkPackageName source) (mkPackageName target) of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result ->
+                                length (wdPaths result) `shouldBe` 100
+
+            it "WHY_DEPENDS-EDGE-003: wdTruncated == True when paths exceed 100" $
+                case graphE of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case whyDepends g (mkPackageName source) (mkPackageName target) of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result ->
+                                wdTruncated result `shouldBe` True
+
+            it "WHY_DEPENDS-EDGE-003: wdTruncatedCount > 0 when truncated" $
+                case graphE of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case whyDepends g (mkPackageName source) (mkPackageName target) of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result ->
+                                wdTruncatedCount result `shouldSatisfy` (> 0)
+
     -- -----------------------------------------------------------------------
-    -- CabalDepGraph.Query.Depth RED tests
+    -- WHY_DEPENDS-SC-008: truncation notice in renderers
     -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS-SC-008 renderer truncation notices" $ do
+        let truncatedFixture =
+                mkWhyDependsResult
+                    (mkPackageName "src")
+                    (mkPackageName "tgt")
+                    (replicate 100 [mkPackageName "src", mkPackageName "tgt"])
+                    True
+                    42
+
+        -- JSON renderer: truncatedCount field equals 42
+        it "WHY_DEPENDS-SC-008 JSON: truncatedCount field equals wdTruncatedCount" $
+            case renderWhyDependsResult truncatedFixture of
+                Aeson.Object obj ->
+                    KeyMap.lookup "truncatedCount" obj `shouldBe` Just (Aeson.Number 42)
+                other ->
+                    expectationFailure $ "expected JSON Object but got: " <> show other
+
+        -- Terminal renderer: output includes truncation notice string
+        it "WHY_DEPENDS-SC-008 Terminal: output includes 'additional paths truncated' notice" $
+            let result = renderWhyDependsTerminal NoColor truncatedFixture
+             in result `shouldSatisfy` T.isInfixOf "additional paths truncated"
+
+        -- HTML renderer: truncation count/notice appears in HTML output
+        it "WHY_DEPENDS-SC-008 HTML: output includes truncation count notice" $
+            let result = renderWhyDependsHtml truncatedFixture
+             in result `shouldSatisfy` T.isInfixOf "additional paths truncated"
+
+
     -- \| DEPTH-FR-001 / DEPTH-FR-002 / DEPTH-SC-001 / DEPTH-SC-002 / DEPTH-EDGE-001
     describe "CabalDepGraph.Query.Depth" $ do
         -- Shared in-memory PackageInfo helpers (no file I/O required).
@@ -2526,6 +2612,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         (mkPackageName "c")
                         [[mkPackageName "a", mkPackageName "b", mkPackageName "c"]]
                         True
+                        0
                 result = renderWhyDependsResult fixture
 
             it "OUTPUT_MODES-FR-003: result is a JSON object (not Null)" $
@@ -3405,6 +3492,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         (mkPackageName "tgt-pkg")
                         [[mkPackageName "src-pkg", mkPackageName "tgt-pkg"]]
                         False
+                        0
 
             -- Golden JSONL bytes for single-record fixture (brVal):
             --   {"count":2,"package":"foo","packages":["bar","baz"]}\n
@@ -3414,12 +3502,12 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             -- Golden JSONL bytes for multi-record fixture [brVal, wdVal]:
             --   {"count":2,"package":"foo","packages":["bar","baz"]}\n
-            --   {"paths":[["src-pkg","tgt-pkg"]],"source":"src-pkg","target":"tgt-pkg","truncated":false}\n
+            --   {"paths":[["src-pkg","tgt-pkg"]],"source":"src-pkg","target":"tgt-pkg","truncated":false,"truncatedCount":0}\n
             -- cabal-graph-9mb.9.1: order matches source list order.
             goldenMulti :: BL.ByteString
             goldenMulti =
                 "{\"count\":2,\"package\":\"foo\",\"packages\":[\"bar\",\"baz\"]}\n"
-                    <> "{\"paths\":[[\"src-pkg\",\"tgt-pkg\"]],\"source\":\"src-pkg\",\"target\":\"tgt-pkg\",\"truncated\":false}\n"
+                    <> "{\"paths\":[[\"src-pkg\",\"tgt-pkg\"]],\"source\":\"src-pkg\",\"target\":\"tgt-pkg\",\"truncated\":false,\"truncatedCount\":0}\n"
 
         -- \| cabal-graph-9mb.9.1-FR-001: encodeJsonLine emits exactly 1 non-empty line
         -- ending with newline byte 0x0a, and the line decodes back to the source value.
@@ -3536,7 +3624,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Fixture: source=a, target=c, paths=[[a,b,c]], truncated=False
             -- STUB: returns "" → fails.
             it "OUTPUT_MODES-FR-002: renderWhyDependsTerminal NoColor snapshot (a->c via [a,b,c])" $
-                let fixture = mkWhyDependsResult pkgA pkgC [[pkgA, pkgB, pkgC]] False
+                let fixture = mkWhyDependsResult pkgA pkgC [[pkgA, pkgB, pkgC]] False 0
                     result = renderWhyDependsTerminal NoColor fixture
                     expected =
                         "Why does a depend on c?\n"
@@ -4044,6 +4132,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         (mkPackageName "tgt-pkg")
                         [[mkPackageName "src-pkg", mkPackageName "mid", mkPackageName "tgt-pkg"]]
                         False
+                        0
 
                 depth004Fixture =
                     mkDepthResult

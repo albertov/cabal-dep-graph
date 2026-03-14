@@ -88,16 +88,18 @@ data WhyDependsResult = WhyDependsResult
     , wdTarget :: !PackageName
     , wdPaths :: ![[PackageName]]
     , wdTruncated :: !Bool
+    , wdTruncatedCount :: !Int
     }
     deriving (Show, Eq)
 
-mkWhyDependsResult :: PackageName -> PackageName -> [[PackageName]] -> Bool -> WhyDependsResult
-mkWhyDependsResult src tgt paths truncated =
+mkWhyDependsResult :: PackageName -> PackageName -> [[PackageName]] -> Bool -> Int -> WhyDependsResult
+mkWhyDependsResult src tgt paths truncated truncatedCount =
     WhyDependsResult
         { wdSource = src
         , wdTarget = tgt
         , wdPaths = paths
         , wdTruncated = truncated
+        , wdTruncatedCount = truncatedCount
         }
 
 ------------------------------------------------------------------------

@@ -39,7 +39,7 @@ whyDepends graph src tgt =
                         let paths
                                 | src == tgt = [[src]]
                                 | otherwise = findAllPaths fwdMap src tgt
-                         in Right (mkWhyDependsResult src tgt paths False)
+                         in Right (mkWhyDependsResult src tgt paths False 0)
 
 {- | Find all simple dependency paths from @start@ to @goal@ in the
 forward adjacency map using DFS with a visited set to prevent cycles.
