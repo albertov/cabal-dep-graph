@@ -1,3 +1,4 @@
+{-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE TemplateHaskell #-}
 
 {- | HTML renderers for query result types.
@@ -71,6 +72,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import NeatInterpolation (text)
 
 ------------------------------------------------------------------------
 -- Embedded assets (file-embed / TemplateHaskell)
@@ -113,25 +115,26 @@ No external links — fully offline/self-contained.
 -}
 doc :: Text -> Text -> Text
 doc title body =
-    "<!DOCTYPE html>\n\
-    \<html lang=\"en\">\n\
-    \<head>\n\
-    \<meta charset=\"UTF-8\">\n\
-    \<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-    \<title>"
-        <> escapeHtml title
-        <> "</title>\n\
-           \<style>\n"
-        <> cssText
-        <> "\n</style>\n\
-           \</head>\n\
-           \<body>\n"
-        <> body
-        <> "\n<script>\n"
-        <> jsText
-        <> "\n</script>\n\
-           \</body>\n\
-           \</html>"
+    let escapedTitle = escapeHtml title
+     in [text|
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>${escapedTitle}</title>
+          <style>
+          ${cssText}
+          </style>
+          </head>
+          <body>
+          ${body}
+          <script>
+          ${jsText}
+          </script>
+          </body>
+          </html>
+          |]
 
 -- | Render a definition list entry.
 dl :: Text -> Text -> Text
