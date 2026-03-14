@@ -1,3 +1,5 @@
+{-# LANGUAGE TemplateHaskell #-}
+
 {- | HTML renderers for query result types.
 
 OUTPUT_MODES-FR-004: The CLI SHALL support --html mode that emits self-contained
@@ -6,7 +8,18 @@ HTML markup for each command.
 OUTPUT_MODES-FR-005: The ripple-report HTML output SHALL include accessible table
 semantics and labelling (scope attributes, aria-label).
 
+OUTPUT_MODES-SC-010: Why-depends tree nodes carry data-wd-collapsible markers
+for click-to-collapse behaviour (wired by embedded JS).
+
+OUTPUT_MODES-SC-011: Ripple-report table headers carry data-sortable markers
+for click-to-sort behaviour (wired by embedded JS).
+
+EVOLUTION_MODE-SC-009/FR-006: renderEvolutionHtml produces an HTML document
+with a data-evolution-chart marker for browser-side chart rendering.
+
 All renderers are pure, deterministic, and return 'Data.Text.Text'.
+CSS and JS are embedded from separate asset files at compile time via
+file-embed / TemplateHaskell (no escaped multi-line literals in source).
 -}
 module CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
@@ -16,6 +29,8 @@ module CabalDepGraph.Output.Html (
     renderHubScoreHtml,
     renderGraphBuildHtml,
     renderRippleReportHtml,
+    renderEvolutionHtml,
+
     -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
     renderDepWeightHtml,
     renderRippleScoreHtml,
@@ -41,9 +56,13 @@ import CabalDepGraph.Score.Types (
  )
 import CabalDepGraph.Types (
     Delta (..),
+    EvolutionPoint (..),
+    unCommitSHA,
     unModuleCount,
     unPackageName,
  )
+import Data.ByteString (ByteString)
+import Data.FileEmbed (embedFile)
 import Data.List (sort)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
@@ -51,6 +70,27 @@ import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+
+------------------------------------------------------------------------
+-- Embedded assets (file-embed / TemplateHaskell)
+------------------------------------------------------------------------
+
+-- | Embedded CSS bytes from assets/style.css (compile-time).
+embeddedCss :: ByteString
+embeddedCss = $(embedFile "src/CabalDepGraph/Output/assets/style.css")
+
+-- | Embedded JS bytes from assets/main.js (compile-time).
+embeddedJs :: ByteString
+embeddedJs = $(embedFile "src/CabalDepGraph/Output/assets/main.js")
+
+-- | Decoded CSS text.
+cssText :: Text
+cssText = TE.decodeUtf8 embeddedCss
+
+-- | Decoded JS text.
+jsText :: Text
+jsText = TE.decodeUtf8 embeddedJs
 
 ------------------------------------------------------------------------
 -- HTML helpers
@@ -68,7 +108,8 @@ escapeHtml =
         . T.replace "&" "&amp;"
 
 {- | Wrap content in a full self-contained HTML document.
-Uses inline CSS only — no external links or scripts.
+Inlines CSS from assets/style.css and JS from assets/main.js via file-embed.
+No external links — fully offline/self-contained.
 -}
 doc :: Text -> Text -> Text
 doc title body =
@@ -80,23 +121,17 @@ doc title body =
     \<title>"
         <> escapeHtml title
         <> "</title>\n\
-           \<style>\n\
-           \body { font-family: monospace; margin: 2em; background: #fff; color: #222; }\n\
-           \h1 { color: #333; }\n\
-           \h2 { color: #555; }\n\
-           \table { border-collapse: collapse; width: 100%; margin-top: 1em; }\n\
-           \th, td { border: 1px solid #ccc; padding: 0.4em 0.8em; text-align: left; }\n\
-           \th { background: #f0f0f0; }\n\
-           \tr:nth-child(even) { background: #fafafa; }\n\
-           \ul { margin: 0.5em 0; padding-left: 1.5em; }\n\
-           \dl { margin: 0.5em 0; }\n\
-           \dt { font-weight: bold; margin-top: 0.5em; }\n\
-           \dd { margin-left: 1.5em; }\n\
-           \</style>\n\
+           \<style>\n"
+        <> cssText
+        <> "\n</style>\n\
            \</head>\n\
            \<body>\n"
         <> body
-        <> "\n</body>\n</html>"
+        <> "\n<script>\n"
+        <> jsText
+        <> "\n</script>\n\
+           \</body>\n\
+           \</html>"
 
 -- | Render a definition list entry.
 dl :: Text -> Text -> Text
@@ -107,8 +142,11 @@ dl term value =
         <> value
         <> "</dd>\n"
 
-{- | Build a table with accessible semantics.
+{- | Build a table with accessible semantics and sortable column headers.
 @accessibleTable label headers rows@
+
+OUTPUT_MODES-SC-011: Each @\<th\>@ carries a @data-sortable@ attribute so the
+embedded JS can wire up click-to-sort behaviour.
 -}
 accessibleTable :: Text -> [Text] -> [[Text]] -> Text
 accessibleTable label headers rows =
@@ -116,7 +154,7 @@ accessibleTable label headers rows =
         <> escapeHtml label
         <> "\">\n"
         <> "<thead>\n<tr>\n"
-        <> T.concat (map (\h -> "<th scope=\"col\">" <> escapeHtml h <> "</th>") headers)
+        <> T.concat (map (\h -> "<th scope=\"col\" data-sortable>" <> escapeHtml h <> "</th>") headers)
         <> "\n</tr>\n</thead>\n"
         <> "<tbody>\n"
         <> T.concat (map renderRow rows)
@@ -368,7 +406,10 @@ non-delta output (no annotation labels shown).
 Internal nodes chain with " &#8594; " inline until a branch point, so
 shared prefixes appear exactly once in the rendered HTML.
 
-WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 / OUTPUT_MODES-SC-010
+
+Branch nodes (those with children) carry the @data-wd-collapsible@ attribute
+so the embedded JS can wire up click-to-toggle behaviour.
 -}
 renderNonDeltaTreeHtml :: WhyDependsTreeNode -> Text
 renderNonDeltaTreeHtml = go ""
@@ -387,7 +428,8 @@ renderNonDeltaTreeHtml = go ""
                             go chainedPkg single
                         _ ->
                             -- Multiple children: flush the chain, then branch.
-                            "<li>"
+                            -- OUTPUT_MODES-SC-010: data-wd-collapsible marks branch nodes.
+                            "<li data-wd-collapsible>"
                                 <> chainedPkg
                                 <> "\n<ul>\n"
                                 <> T.concat (map (go "") (NE.toList children))
@@ -395,7 +437,8 @@ renderNonDeltaTreeHtml = go ""
                 WhyDependsTerminalLeaf _pkg _ann ->
                     "<li>" <> chainedPkg <> "</li>\n"
                 WhyDependsTerminalBranch _pkg _ann children ->
-                    "<li>"
+                    -- OUTPUT_MODES-SC-010: data-wd-collapsible marks branch nodes.
+                    "<li data-wd-collapsible>"
                         <> chainedPkg
                         <> "\n<ul>\n"
                         <> T.concat (map (go "") (NE.toList children))
@@ -477,6 +520,48 @@ annotationLabel :: WhyPathAnnotation -> Text
 annotationLabel WhyPathNew = "NEW"
 annotationLabel WhyPathRemoved = "REMOVED"
 annotationLabel WhyPathUnchanged = "UNCHANGED"
+
+------------------------------------------------------------------------
+-- Evolution HTML renderer
+------------------------------------------------------------------------
+
+{- | Render a list of 'EvolutionPoint' values as a self-contained HTML
+document containing a @data-evolution-chart@ table and an inline @\<script\>@
+block for browser-side chart rendering.
+
+EVOLUTION_MODE-SC-009 / EVOLUTION_MODE-FR-006
+-}
+renderEvolutionHtml :: [EvolutionPoint Text] -> Text
+renderEvolutionHtml pts =
+    doc "Evolution Series" body
+  where
+    body =
+        "<h1>Evolution Series</h1>\n"
+            <> "<div class=\"evolution-chart\">\n"
+            <> "<table data-evolution-chart aria-label=\"Evolution metric series\">\n"
+            <> "<thead>\n<tr>\n"
+            <> "<th scope=\"col\">Commit</th>\n"
+            <> "<th scope=\"col\">Timestamp</th>\n"
+            <> "<th scope=\"col\" class=\"val\">Value</th>\n"
+            <> "</tr>\n</thead>\n"
+            <> "<tbody>\n"
+            <> T.concat (map renderRow pts)
+            <> "</tbody>\n"
+            <> "</table>\n"
+            <> "</div>\n"
+
+    renderRow pt =
+        "<tr>"
+            <> "<td>"
+            <> escapeHtml (unCommitSHA (epCommit pt))
+            <> "</td>"
+            <> "<td>"
+            <> showT (epDate pt)
+            <> "</td>"
+            <> "<td class=\"val\">"
+            <> escapeHtml (epValue pt)
+            <> "</td>"
+            <> "</tr>\n"
 
 ------------------------------------------------------------------------
 -- Stub renderers (RED phase — placeholder bodies)

@@ -1,0 +1,25 @@
+/* cabal-graph self-contained HTML stylesheet */
+body { font-family: monospace; margin: 2em; background: #fff; color: #222; }
+h1 { color: #333; }
+h2 { color: #555; }
+table { border-collapse: collapse; width: 100%; margin-top: 1em; }
+th, td { border: 1px solid #ccc; padding: 0.4em 0.8em; text-align: left; }
+th { background: #f0f0f0; }
+th[data-sortable] { cursor: pointer; user-select: none; }
+th[data-sortable]:hover { background: #e0e0e0; }
+th[data-sortable]::after { content: " \2195"; font-size: 0.8em; color: #888; }
+th[data-sort="asc"]::after { content: " \2191"; color: #333; }
+th[data-sort="desc"]::after { content: " \2193"; color: #333; }
+tr:nth-child(even) { background: #fafafa; }
+ul { margin: 0.5em 0; padding-left: 1.5em; }
+dl { margin: 0.5em 0; }
+dt { font-weight: bold; margin-top: 0.5em; }
+dd { margin-left: 1.5em; }
+li[data-wd-collapsible] { cursor: pointer; }
+li[data-wd-collapsible] > ul { display: block; }
+li[data-wd-collapsible].collapsed > ul { display: none; }
+li[data-wd-collapsible] > span.toggle { font-size: 0.8em; margin-right: 0.3em; color: #888; }
+/* evolution chart container */
+.evolution-chart { margin-top: 1em; overflow-x: auto; }
+table[data-evolution-chart] { min-width: 600px; }
+table[data-evolution-chart] td.val { text-align: right; font-family: monospace; }

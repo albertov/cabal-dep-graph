@@ -36,6 +36,7 @@ import CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
     renderDepWeightHtml,
     renderDepthHtml,
+    renderEvolutionHtml,
     renderHubScoreHtml,
     renderRippleReportHtml,
     renderRippleScoreHtml,
@@ -1036,7 +1037,10 @@ runEvolutionCommand ops opts =
                     result <- withEvolutionIO System.IO.stderr ops range (safeRunMetric ops opts)
                     pure $ case result of
                         Left err -> Left err
-                        Right pts -> Right (renderEvolutionSeries pts)
+                        Right pts ->
+                            Right $ case cliOutput opts of
+                                Html -> renderEvolutionHtml pts
+                                _ -> renderEvolutionSeries pts
 
 {- | Run the metric for a single revision, catching any exceptions and
 returning a safe empty text value rather than propagating a crash.
