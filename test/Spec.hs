@@ -96,7 +96,7 @@ import Data.ByteString.Char8 qualified as BC8
 import Data.ByteString.Lazy qualified as BL
 import Data.ByteString.Lazy.Char8 qualified as BLC8
 import Data.Either (isLeft, isRight)
-import Data.List (isSuffixOf, sort, sortBy)
+import Data.List (find, isSuffixOf, sort, sortBy)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..), comparing)
@@ -4405,64 +4405,117 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.RippleReport RED tests
     -- -----------------------------------------------------------------------
-    -- | RIPPLE_REPORT-FR-001 / RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-002 / RIPPLE_REPORT-SC-003
+    -- | RIPPLE_REPORT-FR-001 / RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-002 / RIPPLE_REPORT-SC-003 / RIPPLE_REPORT-SC-002
     describe "CabalDepGraph.Query.RippleReport" $ do
-        let mkPIrr name mc deps =
+        let mkPI20 n deps =
                 mkPackageInfo
-                    (mkPackageName name)
-                    (T.unpack name <> ".cabal")
-                    (Set.fromList (map mkPackageName deps))
-                    (mkModuleCount mc)
+                    (mkPackageName (T.pack n))
+                    (n <> ".cabal")
+                    (Set.fromList (map (mkPackageName . T.pack) deps))
+                    (mkModuleCount 1)
+            chain =
+                [ mkPI20 "chain-01" ["chain-02"]
+                , mkPI20 "chain-02" ["chain-03"]
+                , mkPI20 "chain-03" ["chain-04"]
+                , mkPI20 "chain-04" ["chain-05"]
+                , mkPI20 "chain-05" ["chain-06"]
+                , mkPI20 "chain-06" ["chain-07"]
+                , mkPI20 "chain-07" []
+                ]
+            extras =
+                [ mkPI20 ("extra-" <> pad2 i) ["chain-05", "chain-06", "chain-07"]
+                | i <- [1 .. 13 :: Int]
+                ]
+            pad2 i = if i < 10 then '0' : show i else show i
+            pkgs20 = chain ++ extras
 
-            -- Fixture topology:
-            -- core-types(20) <- api-server(5), worker(8)
-            -- integration-tests(3) depends on api-server and worker
-            -- util(2) isolated
-            piCore = mkPIrr "core-types" 20 []
-            piApi = mkPIrr "api-server" 5 ["core-types"]
-            piWorker = mkPIrr "worker" 8 ["core-types"]
-            piIntegration = mkPIrr "integration-tests" 3 ["api-server", "worker"]
-            piUtil = mkPIrr "util" 2 []
+            -- Expected per-package metrics (computed from graph topology)
+            -- fanOut: chain-01..06 => 1, chain-07 => 0, extra-* => 3
+            expectedFanOut n
+                | n `elem` ["chain-01", "chain-02", "chain-03", "chain-04", "chain-05", "chain-06"] = 1
+                | n == "chain-07" = 0
+                | otherwise = 3
+            -- fanIn: chain-01 => 0, chain-02..04 => 1, chain-05..07 => 14, extra-* => 0
+            expectedFanIn n
+                | n == "chain-01" = 0
+                | n `elem` ["chain-02", "chain-03", "chain-04"] = 1
+                | n `elem` ["chain-05", "chain-06", "chain-07"] = 14
+                | otherwise = 0
+            -- blast radius / ripple score (modules=1 per pkg, so blast == ripple)
+            expectedBlast n
+                | n == "chain-01" = 0
+                | n == "chain-02" = 1
+                | n == "chain-03" = 2
+                | n == "chain-04" = 3
+                | n == "chain-05" = 17
+                | n == "chain-06" = 18
+                | n == "chain-07" = 19
+                | otherwise = 0
 
-            rrPkgs = [piCore, piApi, piWorker, piIntegration, piUtil]
-
-        it "RIPPLE_REPORT-FR-001/SC-001: rows sorted by ripple-score desc with all columns populated" $
-            case buildGraph rrPkgs of
+        -- | RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-001: all 20 rows, sorted
+        -- descending by ripple-score, all columns populated with exact expected values.
+        it "RIPPLE_REPORT-SC-001/FR-001: 20 rows sorted desc by ripple-score, all columns exact" $
+            case buildGraph pkgs20 of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g -> do
                     let result = rippleReport g
                         rows = rrRows result
-                        names = map (unPackageName . rrName) rows
-                    -- Expected ripple scores:
-                    -- core-types=16, api-server=3, worker=3, integration-tests=0, util=0
-                    -- Tie-breaks by name asc at same score.
-                    names `shouldBe` ["core-types", "api-server", "worker", "integration-tests", "util"]
+                    -- SC-001: exactly 20 rows
+                    length rows `shouldBe` 20
+                    -- FR-001: ordering is non-increasing by ripple score
+                    let scores = map (unRippleScore . rrRippleScore) rows
+                    scores `shouldBe` sortBy (comparing Down) scores
+                    -- FR-001: every row has all columns populated with expected values
+                    forM_ rows $ \row -> do
+                        let n = T.unpack (unPackageName (rrName row))
+                        unModuleCount (rrModules row) `shouldBe` 1
+                        rrFanOut row `shouldBe` expectedFanOut n
+                        rrFanIn row `shouldBe` expectedFanIn n
+                        rrBlastRadius row `shouldBe` expectedBlast n
+                        unRippleScore (rrRippleScore row) `shouldBe` expectedBlast n
 
-                    -- FR-001: all columns populated for representative rows
-                    case rows of
-                        [] -> expectationFailure "expected non-empty rows"
-                        (r0 : _) -> do
-                            rrName r0 `shouldBe` mkPackageName "core-types"
-                            unRippleScore (rrRippleScore r0) `shouldBe` 16
-                            rrBlastRadius r0 `shouldBe` 3
-                            unModuleCount (rrModules r0) `shouldBe` 20
-                            rrFanIn r0 `shouldBe` 2
-                            rrFanOut r0 `shouldBe` 0
+        -- | RIPPLE_REPORT-SC-003 / RIPPLE_REPORT-FR-002: summary exact values
+        -- totalPackages=20, totalEdges=45, graphDepth=6, totalRipple=60
+        it "RIPPLE_REPORT-SC-003/FR-002: summary exact: 20 pkgs, 45 edges, depth 6, ripple 60" $
+            case buildGraph pkgs20 of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let summary = rrSummary (rippleReport g)
+                    rsTotalPackages summary `shouldBe` 20
+                    rsTotalEdges summary `shouldBe` 45
+                    rsGraphDepth summary `shouldBe` 6
+                    unRippleScore (rsTotalRipple summary) `shouldBe` 60
 
-        it "RIPPLE_REPORT-FR-002/SC-003: summary includes totalPackages,totalEdges,depth,totalRipple" $
-            case buildGraph rrPkgs of
+        -- | RIPPLE_REPORT-SC-002: core-types(ripple=500) appears above utils(ripple=200)
+        it "RIPPLE_REPORT-SC-002: core-types (score 500) appears before utils (score 200) in rrRows" $ do
+            let mkPIw n deps w =
+                    mkPackageInfo
+                        (mkPackageName (T.pack n))
+                        (n <> ".cabal")
+                        (Set.fromList (map (mkPackageName . T.pack) deps))
+                        (mkModuleCount w)
+                pkgsScoreOrder =
+                    [ mkPIw "core-types" [] 1
+                    , mkPIw "utils" [] 1
+                    , mkPIw "core-a" ["core-types"] 300
+                    , mkPIw "core-b" ["core-types"] 200
+                    , mkPIw "util-a" ["utils"] 200
+                    ]
+            case buildGraph pkgsScoreOrder of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
                 Right g -> do
                     let result = rippleReport g
-                        summary = rrSummary result
-                    -- 5 packages, 4 edges:
-                    -- api->core, worker->core, integration->api, integration->worker
-                    rsTotalPackages summary `shouldBe` 5
-                    rsTotalEdges summary `shouldBe` 4
-                    -- Longest chain length in edges is 2: integration -> api -> core (or worker path)
-                    rsGraphDepth summary `shouldBe` 2
-                    -- Aggregate ripple sum: 16 + 3 + 3 + 0 + 0 = 22
-                    unRippleScore (rsTotalRipple summary) `shouldBe` 22
+                        rows = rrRows result
+                        names = map rrName rows
+                        idxOf pn = length (takeWhile (/= mkPackageName (T.pack pn)) names)
+                    -- assert exact scores
+                    let scoreOf pn =
+                            unRippleScore . rrRippleScore
+                                <$> find ((== mkPackageName (T.pack pn)) . rrName) rows
+                    scoreOf "core-types" `shouldBe` Just 500
+                    scoreOf "utils" `shouldBe` Just 200
+                    -- assert ordering: core-types index < utils index
+                    idxOf "core-types" `shouldSatisfy` (< idxOf "utils")
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Delta RED tests
