@@ -28,11 +28,8 @@ When @source == target@, returns a single trivial path @[[source]]@.
 Otherwise, returns at most 'maxWhyDependsPaths' distinct simple dependency
 paths from @source@ to @target@ following outgoing edges. When the total
 number of paths exceeds the cap, 'wdTruncated' is @True@ and
-'wdTruncatedCount' reports a __lower bound__ on the number of paths that
-were omitted. The count is exact when total paths ≤ @cap + 1@; for
-highly-connected graphs with many more paths, exploration terminates
-early and the omitted count reflects only the paths discovered before
-termination.
+'wdTruncatedCount' reports the __exact__ number of paths omitted (i.e.
+total paths minus the cap), computed by a separate full enumeration pass.
 
 Returns @[]@ when no path exists.
 
@@ -55,72 +52,98 @@ whyDepends graph src tgt =
                         if src == tgt
                             then Right (mkWhyDependsResult src tgt [[src]] False 0)
                             else
-                                let (cappedPaths, totalCount) =
-                                        findPathsBounded fwdMap src tgt maxWhyDependsPaths
+                                let cappedPaths = findPathsLimited fwdMap src tgt maxWhyDependsPaths
+                                    totalCount = countPathsExact fwdMap src tgt
                                     isTruncated = totalCount > maxWhyDependsPaths
-                                    truncatedCount =
-                                        if isTruncated
-                                            then totalCount - maxWhyDependsPaths
-                                            else 0
+                                    truncatedCount = max 0 (totalCount - maxWhyDependsPaths)
                                  in Right (mkWhyDependsResult src tgt cappedPaths isTruncated truncatedCount)
 
 {- | Find simple dependency paths from @start@ to @goal@, collecting at most
-@cap@ paths. Also returns the total number of paths found (may exceed @cap@).
+@cap@ paths. Uses DFS with a visited set to prevent cycles. Terminates early
+once @cap@ paths have been accumulated (for storage efficiency). Does NOT
+count paths beyond the cap.
 
-Uses DFS with a visited set to prevent cycles and a remaining-capacity
-parameter to achieve true early termination. Once @cap + 1@ paths have been
-found, subtree exploration stops immediately — no further recursive calls
-are made. This prevents combinatorial explosion on highly-connected graphs.
-
-The returned count is a __lower bound__ on the total number of paths: it is
-exact when total paths ≤ @cap + 1@, but for graphs with many more paths only
-@cap + 1@ will be reported (since exploration stopped at that point).
-
-WHY_DEPENDS-EDGE-003 / WHY_DEPENDS-SC-008
+WHY_DEPENDS-EDGE-003
 -}
-findPathsBounded ::
+findPathsLimited ::
     Map.Map PackageName (Set.Set PackageName) ->
     PackageName ->
     PackageName ->
     Int ->
-    ([[PackageName]], Int)
-findPathsBounded fwdMap start goal cap =
-    let (paths, total) = go (cap + 1) (Set.singleton start) start
-     in (take cap paths, total)
+    [[PackageName]]
+findPathsLimited fwdMap start goal cap =
+    go cap (Set.singleton start) start
   where
-    -- | @go remaining visited current@ returns up to @remaining@ paths
-    -- from @current@ to @goal@, and the count of paths found (capped at
-    -- @remaining@). When @remaining <= 0@, returns immediately.
-    go :: Int -> Set.Set PackageName -> PackageName -> ([[PackageName]], Int)
-    go remaining _ _ | remaining <= 0 = ([], 0)
+    go :: Int -> Set.Set PackageName -> PackageName -> [[PackageName]]
+    go remaining _ _ | remaining <= 0 = []
     go remaining visited current =
         let neighbours = maybe [] Set.toList (Map.lookup current fwdMap)
             unvisited = filter (`Set.notMember` visited) neighbours
-         in foldl' (stepFold remaining visited current) ([], 0) unvisited
+         in foldl' (stepFold remaining visited current) [] unvisited
 
     stepFold ::
         Int ->
         Set.Set PackageName ->
         PackageName ->
-        ([[PackageName]], Int) ->
+        [[PackageName]] ->
         PackageName ->
-        ([[PackageName]], Int)
-    stepFold remaining visited current (accPaths, accCount) neighbour
-        | accCount >= remaining = (accPaths, accCount)
+        [[PackageName]]
+    stepFold remaining visited current acc neighbour
+        | length acc >= remaining = acc
         | otherwise =
-            let (newPaths, newCount) = step (remaining - accCount) visited current neighbour
-             in (accPaths <> newPaths, accCount + newCount)
+            let room = remaining - length acc
+                newPaths = step room visited current neighbour
+             in acc <> newPaths
 
     step ::
         Int ->
         Set.Set PackageName ->
         PackageName ->
         PackageName ->
-        ([[PackageName]], Int)
+        [[PackageName]]
     step _ _ current neighbour
-        | neighbour == goal = ([[current, goal]], 1)
+        | neighbour == goal = [[current, goal]]
     step remaining visited current neighbour =
         let visited' = Set.insert neighbour visited
-            (subPaths, subCount) = go remaining visited' neighbour
-            prefixed = map (current :) subPaths
-         in (prefixed, subCount)
+            subPaths = go remaining visited' neighbour
+         in map (current :) subPaths
+
+{- | Count the exact total number of simple paths from @start@ to @goal@,
+without any cap. Performs a full DFS traversal so the result is always the
+true total count.
+
+WHY_DEPENDS-EDGE-003 / WHY_DEPENDS-SC-008
+-}
+countPathsExact ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    PackageName ->
+    PackageName ->
+    Int
+countPathsExact fwdMap start goal =
+    go (Set.singleton start) start
+  where
+    go :: Set.Set PackageName -> PackageName -> Int
+    go visited current =
+        let neighbours = maybe [] Set.toList (Map.lookup current fwdMap)
+            unvisited = filter (`Set.notMember` visited) neighbours
+         in foldl' (stepFold visited current) 0 unvisited
+
+    stepFold ::
+        Set.Set PackageName ->
+        PackageName ->
+        Int ->
+        PackageName ->
+        Int
+    stepFold visited current acc neighbour =
+        acc + step visited current neighbour
+
+    step ::
+        Set.Set PackageName ->
+        PackageName ->
+        PackageName ->
+        Int
+    step _ _ neighbour
+        | neighbour == goal = 1
+    step visited _ neighbour =
+        let visited' = Set.insert neighbour visited
+         in go visited' neighbour
