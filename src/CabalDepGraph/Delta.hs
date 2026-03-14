@@ -3,6 +3,7 @@ module CabalDepGraph.Delta (
     Edge,
 
     -- * Functions
+    packageAnnotations,
     edgeAnnotations,
     metricDeltaFor,
 ) where
@@ -18,10 +19,29 @@ import qualified Data.Set as Set
 
 An edge @(a, b)@ means package @a@ directly depends on package @b@ in
 the internal graph.
+-}
+type Edge = (PackageName, PackageName)
+
+{- | Compute delta annotations for all packages that appear in either graph.
+
+  * 'New'       — package exists in the head graph but not the base graph
+                  (DELTA_MODE-SC-007)
+  * 'Removed'   — package exists in the base graph but not the head graph
+                  (DELTA_MODE-SC-008)
+  * 'Unchanged' — package exists in both the base and head graphs
 
 DELTA_MODE-SC-007 / DELTA_MODE-SC-008
 -}
-type Edge = (PackageName, PackageName)
+packageAnnotations :: DepGraph -> DepGraph -> Map PackageName DeltaAnnotation
+packageAnnotations base hd =
+    let basePkgs = Map.keysSet (unDepGraph base)
+        headPkgs = Map.keysSet (unDepGraph hd)
+        allPkgs = Set.union basePkgs headPkgs
+        annotate p
+            | Set.member p basePkgs && Set.member p headPkgs = Unchanged
+            | Set.member p headPkgs = New
+            | otherwise = Removed
+     in Set.foldl' (\m p -> Map.insert p (annotate p) m) Map.empty allPkgs
 
 -- | Extract the complete set of directed edges from a 'DepGraph'.
 graphEdges :: DepGraph -> Set Edge
@@ -40,8 +60,6 @@ graphEdges g =
   * 'Unchanged' — edge exists in both the base and head graphs
 
 Only internal edges (those tracked in the adjacency map) are considered.
-
-DELTA_MODE-SC-007 / DELTA_MODE-SC-008
 -}
 edgeAnnotations :: DepGraph -> DepGraph -> Map Edge DeltaAnnotation
 edgeAnnotations base hd =

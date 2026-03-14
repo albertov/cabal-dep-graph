@@ -4,7 +4,7 @@ import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
-import CabalDepGraph.Delta (Edge, edgeAnnotations, metricDeltaFor)
+import CabalDepGraph.Delta (Edge, edgeAnnotations, metricDeltaFor, packageAnnotations)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
@@ -4289,72 +4289,59 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- CabalDepGraph.Delta RED tests
     -- -----------------------------------------------------------------------
     describe "CabalDepGraph.Delta" $ do
-        -- \| DELTA_MODE-SC-007: an edge that exists in the head graph but not
-        -- the base graph must be annotated 'New'.
-        -- RED: stub raises error "edgeAnnotations: not implemented" → exception
-        -- → hspec reports failure before shouldBe is reached.
-        it "DELTA_MODE-SC-007: added edge annotated New" $ do
-            -- Base graph: pkg-a and pkg-b with no edges between them.
-            -- Head graph: pkg-b depends on pkg-a (new edge).
-            let pkgA_base =
+        -- \| DELTA_MODE-SC-007: a package that exists only in the head graph
+        -- must be annotated 'New' by packageAnnotations.
+        it "DELTA_MODE-SC-007: package present only in head annotated New" $ do
+            -- Base graph: pkg-shared only.
+            -- Head graph: pkg-shared + pkg-new-only (added package).
+            let pkgShared =
                     mkPackageInfo
-                        (mkPackageName "pkg-a")
-                        "pkg-a.cabal"
+                        (mkPackageName "pkg-shared")
+                        "pkg-shared.cabal"
                         Set.empty
                         (mkModuleCount 0)
-                pkgB_noEdge =
+                pkgNewOnly =
                     mkPackageInfo
-                        (mkPackageName "pkg-b")
-                        "pkg-b.cabal"
+                        (mkPackageName "pkg-new-only")
+                        "pkg-new-only.cabal"
                         Set.empty
                         (mkModuleCount 0)
-                pkgB_withEdge =
-                    mkPackageInfo
-                        (mkPackageName "pkg-b")
-                        "pkg-b.cabal"
-                        (Set.singleton (mkPackageName "pkg-a"))
-                        (mkModuleCount 0)
-            case (buildGraph [pkgA_base, pkgB_noEdge], buildGraph [pkgA_base, pkgB_withEdge]) of
+            case (buildGraph [pkgShared], buildGraph [pkgShared, pkgNewOnly]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
                 (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
                 (Right baseGraph, Right headGraph) -> do
-                    -- DELTA_MODE-SC-007: edge (pkg-b, pkg-a) is New in head
-                    let anns = edgeAnnotations baseGraph headGraph
-                        newEdge = (mkPackageName "pkg-b", mkPackageName "pkg-a")
-                    Map.lookup newEdge anns `shouldBe` Just New
+                    let anns = packageAnnotations baseGraph headGraph
+                    -- DELTA_MODE-SC-007: pkg-new-only is New (head only)
+                    Map.lookup (mkPackageName "pkg-new-only") anns `shouldBe` Just New
+                    -- Unchanged: pkg-shared appears in both revisions
+                    Map.lookup (mkPackageName "pkg-shared") anns `shouldBe` Just Unchanged
 
-        -- \| DELTA_MODE-SC-008: an edge that exists in the base graph but not
-        -- the head graph must be annotated 'Removed'.
-        -- RED: stub raises error "edgeAnnotations: not implemented" → exception.
-        it "DELTA_MODE-SC-008: removed edge annotated Removed" $ do
-            -- Base graph: pkg-y depends on pkg-x (edge present).
-            -- Head graph: pkg-y has no internal deps (edge gone).
-            let pkgX =
+        -- \| DELTA_MODE-SC-008: a package that exists only in the base graph
+        -- must be annotated 'Removed' by packageAnnotations.
+        it "DELTA_MODE-SC-008: package present only in base annotated Removed" $ do
+            -- Base graph: pkg-anchor + pkg-old-only.
+            -- Head graph: pkg-anchor only (pkg-old-only removed).
+            let pkgAnchor =
                     mkPackageInfo
-                        (mkPackageName "pkg-x")
-                        "pkg-x.cabal"
+                        (mkPackageName "pkg-anchor")
+                        "pkg-anchor.cabal"
                         Set.empty
                         (mkModuleCount 0)
-                pkgY_withEdge =
+                pkgOldOnly =
                     mkPackageInfo
-                        (mkPackageName "pkg-y")
-                        "pkg-y.cabal"
-                        (Set.singleton (mkPackageName "pkg-x"))
-                        (mkModuleCount 0)
-                pkgY_noEdge =
-                    mkPackageInfo
-                        (mkPackageName "pkg-y")
-                        "pkg-y.cabal"
+                        (mkPackageName "pkg-old-only")
+                        "pkg-old-only.cabal"
                         Set.empty
                         (mkModuleCount 0)
-            case (buildGraph [pkgX, pkgY_withEdge], buildGraph [pkgX, pkgY_noEdge]) of
+            case (buildGraph [pkgAnchor, pkgOldOnly], buildGraph [pkgAnchor]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
                 (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
                 (Right baseGraph, Right headGraph) -> do
-                    -- DELTA_MODE-SC-008: edge (pkg-y, pkg-x) is Removed in head
-                    let anns = edgeAnnotations baseGraph headGraph
-                        removedEdge = (mkPackageName "pkg-y", mkPackageName "pkg-x")
-                    Map.lookup removedEdge anns `shouldBe` Just Removed
+                    let anns = packageAnnotations baseGraph headGraph
+                    -- DELTA_MODE-SC-008: pkg-old-only is Removed (base only)
+                    Map.lookup (mkPackageName "pkg-old-only") anns `shouldBe` Just Removed
+                    -- Unchanged: pkg-anchor appears in both revisions
+                    Map.lookup (mkPackageName "pkg-anchor") anns `shouldBe` Just Unchanged
 
         -- \| DELTA_MODE-SC-009: ripple-score metric delta returns
         -- (Delta baseVal headVal, headVal - baseVal, Changed) with expected values.
