@@ -2070,9 +2070,9 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- keys and the array length matches the number of commits.
         -- RED: current impl routes all non-HTML output to renderEvolutionSeries
         -- (plain text), so the output is NOT valid JSON → decode fails → FAILS.
-        it "EVOLUTION_MODE-FR-005/SC-008 / cabal-graph-9mb.10.4: runEvolutionCommand with Json output produces timeSeries JSON with commit+date per element" $ do
+        it "EVOLUTION_MODE-FR-005/SC-008 / cabal-graph-9mb.10.4: runEvolutionCommand with Json output produces timeSeries JSON with commit+date and numeric metric per element" $ do
             -- | EVOLUTION_MODE-FR-005: "evolution output in JSON format SHALL be a JSON object with a timeSeries array" | spec
-            -- | EVOLUTION_MODE-SC-008: "each timeSeries element SHALL include commit SHA and date" | spec
+            -- | EVOLUTION_MODE-SC-008: "each timeSeries element SHALL include commit SHA, date, and at least one numeric metric value" | spec
             let sha1JsonT = "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
                 sha2JsonT = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
                 rev1Json = mkRev sha1JsonT
@@ -2158,12 +2158,34 @@ spec = describe "CabalDepGraph scaffold" $ do
                                         Just (Aeson.Array arr) -> do
                                             -- Array length must equal number of commits (2)
                                             length arr `shouldBe` 2
-                                            -- Each element must have "commit" and "date" keys
+                                            -- Each element must have "commit" and "date" keys,
+                                            -- AND at least one numeric metric field beyond commit/date.
+                                            -- EVOLUTION_MODE-SC-008: metric payload (e.g. depCount,
+                                            -- rippleScore, moduleCount) must be a JSON Number.
+                                            -- RED: plain-text renderer produces no JSON at all →
+                                            -- decode returns Nothing → test fails before here.
                                             forM_ arr $ \elem' ->
                                                 case elem' of
                                                     Aeson.Object elemObj -> do
                                                         KeyMap.member "commit" elemObj `shouldBe` True
                                                         KeyMap.member "date" elemObj `shouldBe` True
+                                                        -- Assert at least one metric key (not "commit" or "date")
+                                                        -- carries a Number value.
+                                                        let metricEntries =
+                                                                [ (k, v)
+                                                                | (k, v) <- KeyMap.toList elemObj
+                                                                , Key.toText k `notElem` ["commit", "date"]
+                                                                , case v of
+                                                                    Aeson.Number _ -> True
+                                                                    _ -> False
+                                                                ]
+                                                        case metricEntries of
+                                                            [] ->
+                                                                expectationFailure $
+                                                                    "timeSeries element has no numeric metric field "
+                                                                        <> "beyond 'commit'/'date': "
+                                                                        <> show (KeyMap.keys elemObj)
+                                                            _ -> pure ()
                                                     _ ->
                                                         expectationFailure $
                                                             "timeSeries element is not an object: " <> show elem'
