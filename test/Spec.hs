@@ -4,18 +4,11 @@ import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
+import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
 import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
-import CabalDepGraph.Output.Json (
-    renderBlastRadiusResult,
-    renderDepthResult,
-    renderGraphBuildResult,
-    renderHubScoreResult,
-    renderRippleReportResult,
-    renderWhyDependsResult,
- )
 import CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
     renderDepthHtml,
@@ -23,6 +16,14 @@ import CabalDepGraph.Output.Html (
     renderHubScoreHtml,
     renderRippleReportHtml,
     renderWhyDependsHtml,
+ )
+import CabalDepGraph.Output.Json (
+    renderBlastRadiusResult,
+    renderDepthResult,
+    renderGraphBuildResult,
+    renderHubScoreResult,
+    renderRippleReportResult,
+    renderWhyDependsResult,
  )
 import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
 import CabalDepGraph.Output.Terminal (
@@ -80,7 +81,6 @@ import CabalDepGraph.Types (
     unPackageName,
     unRev,
  )
-import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import Control.Exception (SomeException, bracket, catch, evaluate, try)
 import Control.Monad (forM_, void)
 import Data.Aeson (Value (..))
@@ -100,12 +100,12 @@ import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Directory (doesDirectoryExist, doesFileExist, getTemporaryDirectory, removeFile)
 import System.Exit (ExitCode (..))
 import System.IO (BufferMode (..), hClose, hFlush, hSetBuffering, openTempFile, stderr)
-import GHC.IO.Handle (hDuplicate, hDuplicateTo)
+import System.IO qualified as SysIO
 import System.Process (readProcess)
-import qualified System.IO as SysIO
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck qualified as QC
@@ -3121,18 +3121,18 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.Html RED tests  (cabal-graph-9mb.7.1)
     -- -----------------------------------------------------------------------
-    -- | OUTPUT_MODES-FR-004: The CLI SHALL support --html mode that emits
+    -- \| OUTPUT_MODES-FR-004: The CLI SHALL support --html mode that emits
     -- self-contained HTML markup for each command.
-    -- | OUTPUT_MODES-FR-005: The ripple-report HTML SHALL include accessible
+    -- \| OUTPUT_MODES-FR-005: The ripple-report HTML SHALL include accessible
     -- table semantics and labelling.
-    -- | Bead requirement: escaping prevents XSS-style raw injection in dynamic values.
-    -- | OUTPUT_MODES-SC-017: deterministic rendering.
+    -- \| Bead requirement: escaping prevents XSS-style raw injection in dynamic values.
+    -- \| OUTPUT_MODES-SC-017: deterministic rendering.
     describe "CabalDepGraph.Output.Html" $ do
         -- ----------------------------------------------------------------
         -- A) XSS guard: unsafe dynamic content is HTML-escaped
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-004: escapes unsafe dynamic content (XSS guard)
+        -- \| OUTPUT_MODES-FR-004: escapes unsafe dynamic content (XSS guard)
         -- Fixture: package name containing HTML injection payload and a
         -- dependent whose name contains & (ampersand).
         -- Expected: raw strings must NOT appear in output; escaped forms must.
@@ -3170,24 +3170,24 @@ spec = describe "CabalDepGraph scaffold" $ do
                 xssFixture = mkRippleReportResult xssSummary [xssRow, ampRow]
                 xssHtml = renderRippleReportHtml xssFixture
 
-            -- | OUTPUT_MODES-FR-004: raw <img ...> injection payload must NOT appear
+            -- \| OUTPUT_MODES-FR-004: raw <img ...> injection payload must NOT appear
             -- STUB: returns "" → "" does not contain raw payload → PASSES accidentally.
             -- This anchors the negative constraint; the positive escaped assertions
             -- are what force RED failure on the stub.
             it "OUTPUT_MODES-FR-004: does NOT include raw '<img src=x onerror=alert(1)>'" $
                 T.isInfixOf (T.pack xssPkg) xssHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: raw & in package name must NOT appear unescaped
+            -- \| OUTPUT_MODES-FR-004: raw & in package name must NOT appear unescaped
             -- STUB: returns "" → passes accidentally.
             it "OUTPUT_MODES-FR-004: does NOT include raw 'safe&pkg' (unescaped ampersand)" $
                 T.isInfixOf (T.pack ampPkg) xssHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: escaped form of XSS payload must be present
+            -- \| OUTPUT_MODES-FR-004: escaped form of XSS payload must be present
             -- STUB: returns "" → "" does not contain escaped form → FAILS (RED).
             it "OUTPUT_MODES-FR-004: includes escaped '&lt;img src=x onerror=alert(1)&gt;'" $
                 T.isInfixOf "&lt;img src=x onerror=alert(1)&gt;" xssHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: ampersand must be escaped as &amp;
+            -- \| OUTPUT_MODES-FR-004: ampersand must be escaped as &amp;
             -- STUB: returns "" → "" does not contain "safe&amp;pkg" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: includes escaped 'safe&amp;pkg'" $
                 T.isInfixOf "safe&amp;pkg" xssHtml `shouldBe` True
@@ -3196,7 +3196,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- B) Accessible table semantics for ripple report
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-005: includes accessible table semantics/labels
+        -- \| OUTPUT_MODES-FR-005: includes accessible table semantics/labels
         -- Fixture: 1-row ripple report.
         -- Expected HTML includes: <table, <th scope="col", aria-label=
         -- STUB: renderRippleReportHtml _ = "" → empty string contains none
@@ -3221,17 +3221,17 @@ spec = describe "CabalDepGraph scaffold" $ do
                 a11yFixture = mkRippleReportResult a11ySummary [a11yRow]
                 a11yHtml = renderRippleReportHtml a11yFixture
 
-            -- | OUTPUT_MODES-FR-005: HTML must contain a <table element
+            -- \| OUTPUT_MODES-FR-005: HTML must contain a <table element
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005: HTML contains '<table'" $
                 T.isInfixOf "<table" a11yHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005: column headers must carry scope="col" for screen-readers
+            -- \| OUTPUT_MODES-FR-005: column headers must carry scope="col" for screen-readers
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005: HTML contains '<th scope=\"col\"' for column headers" $
                 T.isInfixOf "<th scope=\"col\"" a11yHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005: table or containing element must carry aria-label
+            -- \| OUTPUT_MODES-FR-005: table or containing element must carry aria-label
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005: HTML contains 'aria-label=' attribute" $
                 T.isInfixOf "aria-label=" a11yHtml `shouldBe` True
@@ -3240,7 +3240,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- C) Determinism: same input renders byte-identical output
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-SC-017: renderRippleReportHtml is deterministic (byte-identical)
+        -- \| OUTPUT_MODES-SC-017: renderRippleReportHtml is deterministic (byte-identical)
         -- Two calls with the same fixture must produce identical Text.
         -- STUB: renderRippleReportHtml _ = "" → both calls return "" → "" == "" → PASSES.
         -- This is an intentional boundary anchor that verifies the determinism invariant
@@ -3272,7 +3272,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- D) Semantic table coherence — structure and fixture data in HTML
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-005 / OUTPUT_MODES-SC-017: table elements present in order
+        -- \| OUTPUT_MODES-FR-005 / OUTPUT_MODES-SC-017: table elements present in order
         -- Fixture: 2-row ripple report with recognisable package names "alpha" and "beta".
         -- Expected: <table, <thead, <tbody, <th scope="col", and at least one <td>
         -- containing fixture package names must all appear.
@@ -3306,42 +3306,42 @@ spec = describe "CabalDepGraph scaffold" $ do
                 cohFixture = mkRippleReportResult cohSummary [cohRow1, cohRow2]
                 cohHtml = renderRippleReportHtml cohFixture
 
-            -- | OUTPUT_MODES-FR-005: HTML contains <table element
+            -- \| OUTPUT_MODES-FR-005: HTML contains <table element
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<table'" $
                 T.isInfixOf "<table" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005: HTML contains <thead element
+            -- \| OUTPUT_MODES-FR-005: HTML contains <thead element
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<thead'" $
                 T.isInfixOf "<thead" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005: HTML contains <tbody element
+            -- \| OUTPUT_MODES-FR-005: HTML contains <tbody element
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<tbody'" $
                 T.isInfixOf "<tbody" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005: column headers carry scope="col"
+            -- \| OUTPUT_MODES-FR-005: column headers carry scope="col"
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005/table-coherence: HTML contains '<th scope=\"col\"'" $
                 T.isInfixOf "<th scope=\"col\"" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005 / FR-004: at least one <td> element present
+            -- \| OUTPUT_MODES-FR-005 / FR-004: at least one <td> element present
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-005/table-coherence: HTML contains at least one '<td'" $
                 T.isInfixOf "<td" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: fixture package name "alpha" appears in <td>
+            -- \| OUTPUT_MODES-FR-004: fixture package name "alpha" appears in <td>
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004/table-coherence: HTML contains fixture package name 'alpha'" $
                 T.isInfixOf "alpha" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: fixture package name "beta" appears in <td>
+            -- \| OUTPUT_MODES-FR-004: fixture package name "beta" appears in <td>
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004/table-coherence: HTML contains fixture package name 'beta'" $
                 T.isInfixOf "beta" cohHtml `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-005: table-coherence order: <thead> appears before <tbody>
+            -- \| OUTPUT_MODES-FR-005: table-coherence order: <thead> appears before <tbody>
             -- STUB: returns "" → both s1 and s2 are "" (not found) → s1 is empty → returns False → FAILS (RED).
             it "OUTPUT_MODES-FR-005/table-coherence: '<thead' appears before '<tbody' in HTML" $
                 let (pre1, s1) = T.breakOn "<thead" cohHtml
@@ -3355,7 +3355,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- E) EDGE-001: HTML path isolation — no ANSI escape codes
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-EDGE-001: HTML render output must not contain ANSI escape sequences.
+        -- \| OUTPUT_MODES-EDGE-001: HTML render output must not contain ANSI escape sequences.
         -- Verifies that the HTML renderer does not accidentally inherit terminal color logic.
         -- STUB: renderRippleReportHtml _ = "" → "" contains no "\ESC[" → PASSES accidentally.
         -- The positive FR-004 breadth tests (section F) force RED failure; this test is
@@ -3381,12 +3381,12 @@ spec = describe "CabalDepGraph scaffold" $ do
                 ansiFixture = mkRippleReportResult ansiSummary [ansiRow]
                 ansiHtml = renderRippleReportHtml ansiFixture
 
-            -- | OUTPUT_MODES-EDGE-001: no ANSI escape prefix in HTML output
+            -- \| OUTPUT_MODES-EDGE-001: no ANSI escape prefix in HTML output
             -- STUB: "" has no "\ESC[" → passes accidentally, but next test catches it.
             it "OUTPUT_MODES-EDGE-001: renderRippleReportHtml does not contain ANSI escape prefix '\\ESC['" $
                 T.isInfixOf "\ESC[" ansiHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-EDGE-001 + FR-004: HTML output must be non-empty
+            -- \| OUTPUT_MODES-EDGE-001 + FR-004: HTML output must be non-empty
             -- (anchors the ANSI-free check so it cannot pass vacuously on stub "").
             -- STUB: returns "" → T.null "" = True → `not True` = False → FAILS (RED).
             it "OUTPUT_MODES-EDGE-001+FR-004: renderRippleReportHtml output is non-empty (stub fails here)" $
@@ -3396,7 +3396,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- F) FR-004 breadth — all six HTML renderers produce non-empty output
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-004: every HTML renderer must produce non-empty HTML-ish output
+        -- \| OUTPUT_MODES-FR-004: every HTML renderer must produce non-empty HTML-ish output
         -- on a well-formed fixture.  Stubs return "" → T.null = True → FAIL (RED).
         describe "OUTPUT_MODES-FR-004: breadth — all HTML renderers non-empty on fixtures" $ do
             -- Shared small fixtures for each renderer
@@ -3459,57 +3459,57 @@ spec = describe "CabalDepGraph scaffold" $ do
                         }
                 ripple004Fixture = mkRippleReportResult ripple004Summary [ripple004Row]
 
-            -- | OUTPUT_MODES-FR-004: renderBlastRadiusHtml non-empty on fixture
+            -- \| OUTPUT_MODES-FR-004: renderBlastRadiusHtml non-empty on fixture
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderBlastRadiusHtml produces non-empty output" $
                 T.null (renderBlastRadiusHtml br004Fixture) `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: renderBlastRadiusHtml contains fixture package name
+            -- \| OUTPUT_MODES-FR-004: renderBlastRadiusHtml contains fixture package name
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderBlastRadiusHtml output contains queried package 'core'" $
                 T.isInfixOf "core" (renderBlastRadiusHtml br004Fixture) `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: renderWhyDependsHtml non-empty on fixture
+            -- \| OUTPUT_MODES-FR-004: renderWhyDependsHtml non-empty on fixture
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderWhyDependsHtml produces non-empty output" $
                 T.null (renderWhyDependsHtml wd004Fixture) `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: renderWhyDependsHtml contains source package name
+            -- \| OUTPUT_MODES-FR-004: renderWhyDependsHtml contains source package name
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderWhyDependsHtml output contains source package 'src-pkg'" $
                 T.isInfixOf "src-pkg" (renderWhyDependsHtml wd004Fixture) `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: renderDepthHtml non-empty on fixture
+            -- \| OUTPUT_MODES-FR-004: renderDepthHtml non-empty on fixture
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderDepthHtml produces non-empty output" $
                 T.null (renderDepthHtml depth004Fixture) `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: renderDepthHtml contains depth value
+            -- \| OUTPUT_MODES-FR-004: renderDepthHtml contains depth value
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderDepthHtml output contains depth value '2' (path a->b->c)" $
                 T.isInfixOf "2" (renderDepthHtml depth004Fixture) `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: renderHubScoreHtml non-empty on fixture
+            -- \| OUTPUT_MODES-FR-004: renderHubScoreHtml non-empty on fixture
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderHubScoreHtml produces non-empty output" $
                 T.null (renderHubScoreHtml hub004Fixture) `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: renderHubScoreHtml contains hub package name
+            -- \| OUTPUT_MODES-FR-004: renderHubScoreHtml contains hub package name
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderHubScoreHtml output contains package name 'hub'" $
                 T.isInfixOf "hub" (renderHubScoreHtml hub004Fixture) `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: renderGraphBuildHtml non-empty on fixture
+            -- \| OUTPUT_MODES-FR-004: renderGraphBuildHtml non-empty on fixture
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderGraphBuildHtml produces non-empty output" $
                 T.null (renderGraphBuildHtml graphBuild004Fixture) `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: renderGraphBuildHtml contains a package name from graph
+            -- \| OUTPUT_MODES-FR-004: renderGraphBuildHtml contains a package name from graph
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderGraphBuildHtml output contains package name 'alpha'" $
                 T.isInfixOf "alpha" (renderGraphBuildHtml graphBuild004Fixture) `shouldBe` True
 
-            -- | OUTPUT_MODES-FR-004: renderRippleReportHtml non-empty (redundant anchor for breadth)
+            -- \| OUTPUT_MODES-FR-004: renderRippleReportHtml non-empty (redundant anchor for breadth)
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004: renderRippleReportHtml produces non-empty output (breadth anchor)" $
                 T.null (renderRippleReportHtml ripple004Fixture) `shouldBe` False
@@ -3518,7 +3518,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- G) FR-004 single-file self-contained — no external resource refs
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-004: self-contained HTML must not reference external resources.
+        -- \| OUTPUT_MODES-FR-004: self-contained HTML must not reference external resources.
         -- No http://, https://, <link rel=, or <script src= allowed.
         -- STUB: returns "" → T.null = True → non-empty anchor FAILS (RED).
         describe "OUTPUT_MODES-FR-004: single-file self-contained — no external resource refs" $ do
@@ -3541,28 +3541,28 @@ spec = describe "CabalDepGraph scaffold" $ do
                 selfFixture = mkRippleReportResult selfSummary [selfRow]
                 selfHtml = renderRippleReportHtml selfFixture
 
-            -- | OUTPUT_MODES-FR-004: output must be non-empty (prevents vacuous pass on stub)
+            -- \| OUTPUT_MODES-FR-004: output must be non-empty (prevents vacuous pass on stub)
             -- STUB: returns "" → FAILS (RED).
             it "OUTPUT_MODES-FR-004/self-contained: output is non-empty" $
                 T.null selfHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: no http:// external resource URL
+            -- \| OUTPUT_MODES-FR-004: no http:// external resource URL
             -- STUB: returns "" → "" has no "http://" → PASSES accidentally;
             -- non-empty anchor above forces RED failure on stub.
             it "OUTPUT_MODES-FR-004/self-contained: no 'http://' external URL in output" $
                 T.isInfixOf "http://" selfHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: no https:// external resource URL
+            -- \| OUTPUT_MODES-FR-004: no https:// external resource URL
             -- STUB: "" has no "https://" → PASSES accidentally (see non-empty anchor).
             it "OUTPUT_MODES-FR-004/self-contained: no 'https://' external URL in output" $
                 T.isInfixOf "https://" selfHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: no <link rel= external stylesheet
+            -- \| OUTPUT_MODES-FR-004: no <link rel= external stylesheet
             -- STUB: "" has no "<link rel=" → PASSES accidentally (see non-empty anchor).
             it "OUTPUT_MODES-FR-004/self-contained: no '<link rel=' external stylesheet in output" $
                 T.isInfixOf "<link rel=" selfHtml `shouldBe` False
 
-            -- | OUTPUT_MODES-FR-004: no <script src= external script
+            -- \| OUTPUT_MODES-FR-004: no <script src= external script
             -- STUB: "" has no "<script src=" → PASSES accidentally (see non-empty anchor).
             it "OUTPUT_MODES-FR-004/self-contained: no '<script src=' external script in output" $
                 T.isInfixOf "<script src=" selfHtml `shouldBe` False
@@ -3571,7 +3571,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- H) Stronger determinism — multi-row fixture rendered twice identical
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-SC-017: multi-row ripple report rendered twice must be byte-identical.
+        -- \| OUTPUT_MODES-SC-017: multi-row ripple report rendered twice must be byte-identical.
         -- Strengthens the single-row determinism anchor already present in section C.
         -- STUB: renderRippleReportHtml _ = "" → both calls return "" → "" == "" → PASSES.
         -- The non-empty anchor below forces RED failure on stub.
@@ -3603,14 +3603,14 @@ spec = describe "CabalDepGraph scaffold" $ do
                         }
                 detMultiFixture = mkRippleReportResult detMultiSummary [detRow1, detRow2]
 
-            -- | OUTPUT_MODES-SC-017: multi-row renders are byte-identical
+            -- \| OUTPUT_MODES-SC-017: multi-row renders are byte-identical
             -- STUB: both return "" → "" == "" → PASSES accidentally.
             -- The non-empty anchor below is what causes RED failure on stub.
             it "OUTPUT_MODES-SC-017: multi-row ripple rendered twice gives byte-identical Text" $
                 renderRippleReportHtml detMultiFixture
                     `shouldBe` renderRippleReportHtml detMultiFixture
 
-            -- | OUTPUT_MODES-SC-017 + FR-004: multi-row output must be non-empty
+            -- \| OUTPUT_MODES-SC-017 + FR-004: multi-row output must be non-empty
             -- (forces RED failure on stub where both renders return "").
             -- STUB: returns "" → T.null "" = True → FAILS (RED).
             it "OUTPUT_MODES-SC-017+FR-004: multi-row renderRippleReportHtml is non-empty (stub fails)" $
@@ -3620,7 +3620,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- CabalDepGraph.Cli RED tests
     -- -----------------------------------------------------------------------
     describe "CabalDepGraph.Cli" $ do
-        -- | DELTA_MODE-SC-001: blast-radius command accepts --delta flag; exact payload check.
+        -- \| DELTA_MODE-SC-001: blast-radius command accepts --delta flag; exact payload check.
         -- STUB: parseCliArgs always returns Left (GitError "TODO") → Right check fails.
         it "DELTA_MODE-SC-001: blast-radius core-types --delta parses to CmdBlastRadius+DefaultDelta" $ do
             let result = parseCliArgs ["blast-radius", "core-types", "--delta"]
@@ -3634,7 +3634,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- Exact delta payload: Just DefaultDelta
                     cliDelta opts `shouldBe` Just DefaultDelta
 
-        -- | DELTA_MODE-SC-002: ripple-report command accepts --delta flag; exact payload check.
+        -- \| DELTA_MODE-SC-002: ripple-report command accepts --delta flag; exact payload check.
         -- STUB: parseCliArgs always returns Left → Right check fails.
         it "DELTA_MODE-SC-002: ripple-report --delta parses to CmdRippleReport+DefaultDelta" $ do
             let result = parseCliArgs ["ripple-report", "--delta"]
@@ -3648,7 +3648,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- Exact delta payload: Just DefaultDelta
                     cliDelta opts `shouldBe` Just DefaultDelta
 
-        -- | DELTA_MODE-SC-003: bare --delta parses as DefaultDelta form
+        -- \| DELTA_MODE-SC-003: bare --delta parses as DefaultDelta form
         -- STUB: parseCliArgs always returns Left → both isRight and value check fail.
         it "DELTA_MODE-SC-003: bare --delta parses as DefaultDelta" $ do
             let result = parseCliArgs ["ripple-report", "--delta"]
@@ -3657,7 +3657,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right opts -> cliDelta opts `shouldBe` Just DefaultDelta
                 Left _ -> expectationFailure "expected Right"
 
-        -- | DELTA_MODE-SC-004: --delta=v1.0 parses as ExplicitBase form
+        -- \| DELTA_MODE-SC-004: --delta=v1.0 parses as ExplicitBase form
         -- STUB: parseCliArgs always returns Left → fails.
         it "DELTA_MODE-SC-004: --delta=v1.0 parses as ExplicitBase (mkRev \"v1.0\")" $ do
             let result = parseCliArgs ["ripple-report", "--delta=v1.0"]
@@ -3666,7 +3666,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right opts -> cliDelta opts `shouldBe` Just (ExplicitBase (mkRev "v1.0"))
                 Left _ -> expectationFailure "expected Right"
 
-        -- | DELTA_MODE-SC-005: --delta=v1.0..v2.0 parses as ExplicitRange form
+        -- \| DELTA_MODE-SC-005: --delta=v1.0..v2.0 parses as ExplicitRange form
         -- STUB: parseCliArgs always returns Left → fails.
         it "DELTA_MODE-SC-005: --delta=v1.0..v2.0 parses as ExplicitRange" $ do
             let result = parseCliArgs ["ripple-report", "--delta=v1.0..v2.0"]
@@ -3677,7 +3677,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         `shouldBe` Just (ExplicitRange (mkRev "v1.0") (mkRev "v2.0"))
                 Left _ -> expectationFailure "expected Right"
 
-        -- | DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange form
+        -- \| DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange form
         -- STUB: parseCliArgs always returns Left → fails.
         it "DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange" $ do
             let result = parseCliArgs ["ripple-report", "--delta=main~30..main"]
@@ -3688,7 +3688,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         `shouldBe` Just (ExplicitRange (mkRev "main~30") (mkRev "main"))
                 Left _ -> expectationFailure "expected Right"
 
-        -- | OUTPUT_MODES-SC-016: --json and --html together are invalid; exact flag payload check.
+        -- \| OUTPUT_MODES-SC-016: --json and --html together are invalid; exact flag payload check.
         -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → constructor check fails.
         -- Tightened: assert exact conflicting flag names "--json" and "--html" in payload.
         it "OUTPUT_MODES-SC-016: --json and --html together are rejected with exact MutuallyExclusiveFlags payload" $ do
@@ -3704,7 +3704,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right _ ->
                     expectationFailure "expected Left MutuallyExclusiveFlags but got Right"
 
-        -- | EVOLUTION_MODE-SC-010: --evolution and --delta together are invalid; exact flag payload check.
+        -- \| EVOLUTION_MODE-SC-010: --evolution and --delta together are invalid; exact flag payload check.
         -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → constructor check fails.
         -- Tightened: assert exact conflicting flag names "--evolution" and "--delta" in payload.
         it "EVOLUTION_MODE-SC-010: --evolution and --delta together are rejected with exact MutuallyExclusiveFlags payload" $ do
@@ -3726,7 +3726,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- CabalDepGraph.Error RED tests
     -- -----------------------------------------------------------------------
     describe "CabalDepGraph.Error" $ do
-        -- | ERROR_HANDLING-SC-001: every AppError constructor maps to ExitFailure 1.
+        -- \| ERROR_HANDLING-SC-001: every AppError constructor maps to ExitFailure 1.
         -- RED: stub returns ExitSuccess, so all assertions fail.
         it "ERROR_HANDLING-SC-001: every AppError constructor maps to ExitFailure 1" $ do
             let errors =
@@ -3743,7 +3743,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             forM_ errors $ \err ->
                 appErrorToExitCode err `shouldBe` ExitFailure 1
 
-        -- | ERROR_HANDLING-SC-002: UnknownPackage message includes the typo
+        -- \| ERROR_HANDLING-SC-002: UnknownPackage message includes the typo
         -- package name and a deterministic comma-separated suggestions list.
         -- RED: stub returns a generic message, so the assertions fail.
         it "ERROR_HANDLING-SC-002: UnknownPackage message includes typo package and suggestions" $ do
@@ -3754,14 +3754,14 @@ spec = describe "CabalDepGraph scaffold" $ do
             T.isInfixOf "cabal-dep-graph" msg `shouldBe` True
             T.isInfixOf "cabal-dep-tree" msg `shouldBe` True
 
-        -- | ERROR_HANDLING-SC-003: MutuallyExclusiveFlags message includes both flags.
+        -- \| ERROR_HANDLING-SC-003: MutuallyExclusiveFlags message includes both flags.
         -- RED: stub returns a generic message, so the assertions fail.
         it "ERROR_HANDLING-SC-003: MutuallyExclusiveFlags message includes both flag names" $ do
             let msg = appErrorToStderr (MutuallyExclusiveFlags "--json" "--html")
             T.isInfixOf "--json" msg `shouldBe` True
             T.isInfixOf "--html" msg `shouldBe` True
 
-        -- | ERROR_HANDLING-SC-004: InvalidRevision message includes the revision and reason.
+        -- \| ERROR_HANDLING-SC-004: InvalidRevision message includes the revision and reason.
         -- RED: stub returns a generic message, so the assertions fail.
         it "ERROR_HANDLING-SC-004: InvalidRevision message includes rev and reason" $ do
             let rev = mkRev "deadbeef"
@@ -3770,21 +3770,27 @@ spec = describe "CabalDepGraph scaffold" $ do
             T.isInfixOf "deadbeef" msg `shouldBe` True
             T.isInfixOf "unknown ref" msg `shouldBe` True
 
-        -- | ERROR_HANDLING-SC-005: printAppErrorAndExit exits with ExitFailure 1.
+        -- \| ERROR_HANDLING-SC-005: printAppErrorAndExit exits with ExitFailure 1.
         -- RED: stub calls exitSuccess, so ExitSuccess is thrown — not ExitFailure 1.
         it "ERROR_HANDLING-SC-005: printAppErrorAndExit exits with ExitFailure 1" $ do
             result <- try (printAppErrorAndExit (GitError "boom")) :: IO (Either ExitCode ())
             case result of
                 Left code -> code `shouldBe` ExitFailure 1
-                Right _   -> expectationFailure "expected exitWith to throw ExitCode exception, but action returned normally"
+                Right _ -> expectationFailure "expected exitWith to throw ExitCode exception, but action returned normally"
 
-        -- | ERROR_HANDLING-SC-005: printAppErrorAndExit writes expected stderr line for GitError.
+        -- \| ERROR_HANDLING-SC-005: printAppErrorAndExit writes expected stderr line for GitError.
         -- RED: stub prints nothing to stderr, so captured output is empty — not the GitError message.
         it "ERROR_HANDLING-SC-005: printAppErrorAndExit writes expected stderr line for GitError" $ do
             captured <- captureStderr (printAppErrorAndExit (GitError "repository not found") `catch` \(_ :: ExitCode) -> pure ())
             let msg = appErrorToStderr (GitError "repository not found")
             T.isInfixOf "repository not found" (T.pack captured) `shouldBe` True
             T.isInfixOf msg (T.pack captured) `shouldBe` True
+
+        -- \| ERROR_HANDLING-SC-002: UnknownPackage with empty suggestions renders deterministic fallback.
+        it "ERROR_HANDLING-SC-002: UnknownPackage with empty suggestions renders '<none available>'" $ do
+            let typo = mkPackageName "cabal-dep-grph"
+                msg = appErrorToStderr (UnknownPackage typo [])
+            msg `shouldBe` "cabal-dep-graph: unknown package 'cabal-dep-grph'. Did you mean: <none available>"
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 

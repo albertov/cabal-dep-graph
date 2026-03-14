@@ -32,7 +32,9 @@ appErrorToStderr err = stderrPrefix <> body
             "unknown package '"
                 <> unPackageName pkg
                 <> "'. Did you mean: "
-                <> T.intercalate ", " (map unPackageName suggestions)
+                <> if null suggestions
+                    then "<none available>"
+                    else T.intercalate ", " (map unPackageName suggestions)
         DuplicatePackage pkg path1 path2 ->
             "duplicate package '"
                 <> unPackageName pkg
