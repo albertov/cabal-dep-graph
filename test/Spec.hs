@@ -4528,7 +4528,26 @@ spec = describe "CabalDepGraph scaffold" $ do
             resolveDeltaRange ops DefaultDelta
                 `shouldBe` Right (expectedBase, mkRev "HEAD")
 
-        -- \| DELTA_MODE-SC-006: ExplicitBase bypasses mergeBase entirely
+        -- \| DELTA_MODE-SC-006: ExplicitRange with date-range syntax pass-through.
+        -- Explicitly constructed revisions like "main~30" and "main" are returned verbatim.
+        -- Ensures mergeBase is NOT invoked for explicit date-range specifications.
+        --
+        -- The mock ops rejects any mergeBase call so accidental calls are caught.
+        it "DELTA_MODE-SC-006: ExplicitRange with date-range syntax passes through unchanged" $ do
+            let baseRev = mkRev "main~30"
+                headRev = mkRev "main"
+                ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \_ _ -> Left "mergeBase must not be called for explicit date-range"
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            resolveDeltaRange ops (ExplicitRange baseRev headRev)
+                `shouldBe` Right (baseRev, headRev)
+
+        -- \| DELTA_MODE-SC-004: ExplicitBase bypasses mergeBase entirely
         -- and returns the explicit base revision plus "HEAD" directly.
         --
         -- The mock ops rejects any mergeBase call with Left so the test would
@@ -4536,7 +4555,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         --
         -- RED: stub returns Left (GitError "resolveDeltaRange: not implemented")
         -- instead of Right (base, HEAD) → shouldBe assertion fails.
-        it "DELTA_MODE-SC-006: ExplicitBase returns (base, HEAD) without mergeBase calls" $ do
+        it "DELTA_MODE-SC-004: ExplicitBase returns (base, HEAD) without mergeBase calls" $ do
             let explicitBase = mkRev "v1.5.0"
                 ops :: GitOps (Either String)
                 ops =
