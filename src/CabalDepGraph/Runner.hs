@@ -109,6 +109,7 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (SomeException, evaluate, try)
 import Data.Aeson (Value, encode, object, toJSON, (.=))
+import Data.Foldable (toList)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as AesonKM
 import Data.Either (partitionEithers)
@@ -1217,14 +1218,19 @@ renderEvolutionJson pts =
 
     -- \| Decode the value text as JSON and collect all leaf Number values,
     -- using the key name of each field (last segment for nested values).
+    -- Array roots and nested arrays are traversed recursively; each element
+    -- is treated as an independent value subtree (object, number, or array).
     extractNumericFields :: Text -> [(Aeson.Key, Aeson.Value)]
     extractNumericFields txt =
         case Aeson.decode (TLE.encodeUtf8 (TL.fromStrict txt)) of
             Nothing -> []
             Just (Aeson.Object km) -> collectNumbers km
             Just n@(Aeson.Number _) -> [("metric", n)]
+            Just (Aeson.Array arr) -> collectNumbersArray arr
             Just _ -> []
 
+    -- \| Collect numeric leaf pairs from an object KeyMap, recursing into
+    -- nested objects and arrays.
     collectNumbers :: AesonKM.KeyMap Aeson.Value -> [(Aeson.Key, Aeson.Value)]
     collectNumbers km =
         [ (k, n)
@@ -1233,9 +1239,23 @@ renderEvolutionJson pts =
             <> concatMap
                 ( \(_, v) -> case v of
                     Aeson.Object nested -> collectNumbers nested
+                    Aeson.Array arr -> collectNumbersArray arr
                     _ -> []
                 )
                 (AesonKM.toList km)
+
+    -- \| Collect numeric leaf pairs from an array, recursing into each element.
+    -- Bare numbers in the array are emitted with key "metric"; objects and
+    -- nested arrays are traversed recursively.
+    collectNumbersArray :: Aeson.Array -> [(Aeson.Key, Aeson.Value)]
+    collectNumbersArray arr =
+        concatMap collectValue (toList arr)
+
+    collectValue :: Aeson.Value -> [(Aeson.Key, Aeson.Value)]
+    collectValue n@(Aeson.Number _) = [("metric", n)]
+    collectValue (Aeson.Object km) = collectNumbers km
+    collectValue (Aeson.Array nested) = collectNumbersArray nested
+    collectValue _ = []
 
 -- | Build the dependency graph at a given revision in IO.
 buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
