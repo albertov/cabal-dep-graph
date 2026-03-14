@@ -2947,42 +2947,110 @@ spec = describe "CabalDepGraph scaffold" $ do
                                             (if src == tgt then [] else paths)
                                  in selfOk && pathsOk
 
-        -- \| DEP_WEIGHT-QA-001: depWeight total is non-negative for every package
-        -- \| and every ModuleCount entry in the breakdown is also non-negative.
-        prop "DEP_WEIGHT-QA-001: depWeight total and all breakdown entries are non-negative" $
+        -- \| DEP_WEIGHT-QA-001: semantic invariant — total weight must equal the
+        -- \| sum of all per-package breakdown entries; keys in breakdown must be
+        -- \| unique (no duplicate packages); dwDependencyCount must equal the
+        -- \| breakdown length.  Replaces the previous tautological non-negativity
+        -- \| check (ModuleCount is clamped to ≥ 0 at construction, so that check
+        -- \| was trivially true and tested nothing).
+        prop "DEP_WEIGHT-QA-001: total weight equals sum of breakdown, keys unique, depCount consistent" $
             QC.forAll genDagFixture $ \(g, names) ->
                 QC.forAll (QC.elements names) $ \pkg ->
                     case depWeight g pkg of
-                        Left _ -> False
+                        Left err ->
+                            QC.counterexample
+                                ( "DEP_WEIGHT-QA-001: expected Right but got Left for pkg "
+                                    <> show pkg
+                                    <> ": "
+                                    <> show err
+                                )
+                                False
                         Right result ->
-                            let totalNonNeg = unModuleCount (dwTotalWeight result) >= 0
-                                breakdownNonNeg =
-                                    all
-                                        (\(_, mc) -> unModuleCount mc >= 0)
-                                        (dwBreakdown result)
-                             in totalNonNeg && breakdownNonNeg
+                            let bd = dwBreakdown result
+                                total = unModuleCount (dwTotalWeight result)
+                                bdSum = sum (map (unModuleCount . snd) bd)
+                                bdKeys = map fst bd
+                                keysUnique = length bdKeys == Set.size (Set.fromList bdKeys)
+                                depCountOk = dwDependencyCount result == length bd
+                                sumOk = total == bdSum
+                             in QC.counterexample
+                                    ( "DEP_WEIGHT-QA-001: total="
+                                        <> show total
+                                        <> " bdSum="
+                                        <> show bdSum
+                                        <> " depCount="
+                                        <> show (dwDependencyCount result)
+                                        <> " bdLen="
+                                        <> show (length bd)
+                                        <> " keysUnique="
+                                        <> show keysUnique
+                                        <> " pkg="
+                                        <> show pkg
+                                    )
+                                    (sumOk && keysUnique && depCountOk)
 
         -- \| DEP_WEIGHT-QA-001: monotonicity over the dependency closure —
-        -- \| for any package p and each q in closure(p)\{p}, the total
-        -- \| dep-weight of p must be >= the total dep-weight of q, because
-        -- \| the closure of q is always a subset of the closure of p.
+        -- \| for any package p and each q in closure(p)\{p}, weight(p) >= weight(q)
+        -- \| because closure(q) ⊆ closure(p).  Uses closureFrom directly so the
+        -- \| closure set is the authoritative source of truth.  Unexpected Left
+        -- \| results produce explicit counterexample messages rather than silent
+        -- \| tautologies; the precondition that every closure node is present in
+        -- \| the graph map is also asserted explicitly.
         prop "DEP_WEIGHT-QA-001: depWeight is monotone over the dependency closure" $
             QC.forAll genDagFixture $ \(g, names) ->
                 QC.forAll (QC.elements names) $ \pkg ->
                     case depWeight g pkg of
-                        Left _ -> False
+                        Left err ->
+                            QC.counterexample
+                                ( "DEP_WEIGHT-QA-001: expected Right for queried pkg "
+                                    <> show pkg
+                                    <> " but got: "
+                                    <> show err
+                                )
+                                False
                         Right pResult ->
-                            let closure = closureFrom (unDepGraph g) pkg
+                            let adjMap = unDepGraph g
+                                closure = closureFrom adjMap pkg
                                 deps = Set.toList (Set.delete pkg closure)
                                 pTotal = unModuleCount (dwTotalWeight pResult)
-                             in all
-                                    ( \q ->
-                                        case depWeight g q of
-                                            Left _ -> False
-                                            Right qResult ->
-                                                pTotal >= unModuleCount (dwTotalWeight qResult)
-                                    )
-                                    deps
+                             in QC.conjoin $
+                                    flip map deps $ \q ->
+                                        -- Precondition: every closure node must be in the graph map.
+                                        -- genDagFixture only adds edges to known nodes, so a violation
+                                        -- here indicates a generator bug, not a product bug.
+                                        if Map.notMember q adjMap
+                                            then
+                                                QC.counterexample
+                                                    ( "DEP_WEIGHT-QA-001: closure node "
+                                                        <> show q
+                                                        <> " of pkg "
+                                                        <> show pkg
+                                                        <> " missing from graph map (precondition violated)"
+                                                    )
+                                                    False
+                                            else case depWeight g q of
+                                                Left err ->
+                                                    QC.counterexample
+                                                        ( "DEP_WEIGHT-QA-001: depWeight of closure node "
+                                                            <> show q
+                                                            <> " (in closure of "
+                                                            <> show pkg
+                                                            <> ") returned unexpected Left: "
+                                                            <> show err
+                                                        )
+                                                        False
+                                                Right qResult ->
+                                                    QC.counterexample
+                                                        ( "DEP_WEIGHT-QA-001: monotonicity violated: weight("
+                                                            <> show pkg
+                                                            <> ")="
+                                                            <> show pTotal
+                                                            <> " < weight("
+                                                            <> show q
+                                                            <> ")="
+                                                            <> show (unModuleCount (dwTotalWeight qResult))
+                                                        )
+                                                        (pTotal >= unModuleCount (dwTotalWeight qResult))
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.JsonLines RED tests
