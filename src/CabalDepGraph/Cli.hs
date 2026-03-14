@@ -13,6 +13,7 @@ module CabalDepGraph.Cli (
     renderHelpText,
 ) where
 
+import CabalDepGraph.Lint (validateLintConfig)
 import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
 import CabalDepGraph.Types (
     AppError (..),
@@ -26,6 +27,7 @@ import CabalDepGraph.Types (
 import Data.List (isPrefixOf)
 import Data.Text (Text)
 import qualified Data.Text as T
+import Text.Read (readMaybe)
 
 ------------------------------------------------------------------------
 -- Command
@@ -67,6 +69,11 @@ data Flags = Flags
     , fNoColor :: !Bool
     , fDelta :: !(Maybe DeltaRange)
     , fEvolution :: !(Maybe EvolutionRange)
+    , fLint :: !Bool
+    , fMaxRippleScore :: !(Maybe Int)
+    , fMaxDepWeight :: !(Maybe Int)
+    , fMaxDepth :: !(Maybe Int)
+    , fMaxIncrease :: !(Maybe Int)
     }
 
 emptyFlags :: Flags
@@ -77,6 +84,11 @@ emptyFlags =
         , fNoColor = False
         , fDelta = Nothing
         , fEvolution = Nothing
+        , fLint = False
+        , fMaxRippleScore = Nothing
+        , fMaxDepWeight = Nothing
+        , fMaxDepth = Nothing
+        , fMaxIncrease = Nothing
         }
 
 ------------------------------------------------------------------------
@@ -112,13 +124,35 @@ parseCliArgs (cmdStr : rest) = do
         (Just _, CmdWhyDepends _ _) ->
             Left (EvolutionNotSupported "why-depends")
         _ -> pure ()
+    -- --max-increase requires --delta
+    case (fMaxIncrease fs, fDelta fs) of
+        (Just _, Nothing) ->
+            Left
+                ( GitError
+                    "--max-increase requires --delta to be set"
+                )
+        _ -> pure ()
+    -- assemble LintConfig and validate if --lint was requested
+    lintCfg <-
+        if fLint fs
+            then do
+                let cfg =
+                        LintConfig
+                            { lcMaxRippleScore = fMaxRippleScore fs
+                            , lcMaxDepWeight = fMaxDepWeight fs
+                            , lcMaxDepth = fMaxDepth fs
+                            , lcMaxIncrease = fMaxIncrease fs
+                            }
+                validated <- validateLintConfig cfg
+                pure (Just validated)
+            else pure Nothing
     pure
         CliOptions
             { cliCommand = cmd
             , cliDelta = fDelta fs
             , cliEvolution = fEvolution fs
             , cliOutput = out
-            , cliLint = Nothing
+            , cliLint = lintCfg
             }
 
 -- | Separate flag args (starting with @--@) from positional args.
@@ -138,6 +172,7 @@ applyFlag "--json" fs = Right fs{fJson = True}
 applyFlag "--html" fs = Right fs{fHtml = True}
 applyFlag "--no-color" fs = Right fs{fNoColor = True}
 applyFlag "--delta" fs = Right fs{fDelta = Just DefaultDelta}
+applyFlag "--lint" fs = Right fs{fLint = True}
 applyFlag flag fs
     | Just val <- stripPrefix' "--delta=" flag =
         case parseDeltaValue val of
@@ -147,6 +182,22 @@ applyFlag flag fs
         case parseEvolutionValue val of
             Left err -> Left err
             Right er -> Right fs{fEvolution = Just er}
+    | Just val <- stripPrefix' "--max-ripple-score=" flag =
+        case parsePositiveOrZeroIntFlag "--max-ripple-score" val of
+            Left err -> Left err
+            Right n -> Right fs{fMaxRippleScore = Just n}
+    | Just val <- stripPrefix' "--max-dep-weight=" flag =
+        case parsePositiveOrZeroIntFlag "--max-dep-weight" val of
+            Left err -> Left err
+            Right n -> Right fs{fMaxDepWeight = Just n}
+    | Just val <- stripPrefix' "--max-depth=" flag =
+        case parsePositiveOrZeroIntFlag "--max-depth" val of
+            Left err -> Left err
+            Right n -> Right fs{fMaxDepth = Just n}
+    | Just val <- stripPrefix' "--max-increase=" flag =
+        case parsePositiveOrZeroIntFlag "--max-increase" val of
+            Left err -> Left err
+            Right n -> Right fs{fMaxIncrease = Just n}
     | otherwise =
         Left (GitError (T.pack ("cabal-dep-graph: unknown flag: " <> flag)))
 
@@ -155,6 +206,24 @@ stripPrefix' :: String -> String -> Maybe String
 stripPrefix' prefix str
     | prefix `isPrefixOf` str = Just (drop (length prefix) str)
     | otherwise = Nothing
+
+{- | Parse a non-negative integer from a flag value.
+Returns @Left (GitError ...)@ with a flag-specific message on failure.
+-}
+parsePositiveOrZeroIntFlag :: String -> String -> Either AppError Int
+parsePositiveOrZeroIntFlag flagName val =
+    case readMaybe val of
+        Just n | n >= 0 -> Right n
+        _ ->
+            Left
+                ( GitError
+                    ( T.pack
+                        ( flagName
+                            <> " requires a non-negative integer, got: "
+                            <> val
+                        )
+                    )
+                )
 
 -- | Parse @--delta=\<value\>@: either a range @rev1..rev2@ or a single base @rev@.
 parseDeltaValue :: String -> Either AppError DeltaRange
@@ -322,4 +391,11 @@ renderHelpText =
         , "  --html                      Output results as HTML."
         , "  --no-color                  Disable ANSI colour in terminal output."
         , "  --help, -h                  Show this help text and exit."
+        , ""
+        , "Lint flags (require --lint):"
+        , "  --lint                      Enable lint mode (requires at least one threshold)."
+        , "  --max-ripple-score=<n>      Fail if any package ripple-score exceeds <n>."
+        , "  --max-dep-weight=<n>        Fail if any package dep-weight exceeds <n>."
+        , "  --max-depth=<n>             Fail if any package depth exceeds <n>."
+        , "  --max-increase=<n>          Fail if any metric increases by more than <n> (requires --delta)."
         ]
