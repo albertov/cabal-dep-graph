@@ -1376,6 +1376,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         , "build-type:    Simple"
                         , "library"
                         , "  build-depends: base >=4.17 && <5, evo-core"
+                        , "  exposed-modules: AppLib"
                         , "  default-language: GHC2021"
                         ]
             workerBytes =
@@ -1387,6 +1388,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         , "build-type:    Simple"
                         , "library"
                         , "  build-depends: base >=4.17 && <5, evo-core"
+                        , "  exposed-modules: WorkerLib"
                         , "  default-language: GHC2021"
                         ]
 
