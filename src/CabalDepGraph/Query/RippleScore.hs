@@ -7,9 +7,14 @@ module CabalDepGraph.Query.RippleScore (
     sortContributors,
 ) where
 
-import CabalDepGraph.Graph (DepGraph)
-import CabalDepGraph.Score.Types (RippleScoreResult)
-import CabalDepGraph.Types (AppError, ModuleCount, PackageName)
+import CabalDepGraph.Graph (DepGraph, moduleCountOf)
+import CabalDepGraph.Query.BlastRadius (blastRadius)
+import CabalDepGraph.Score.Types (BlastRadiusResult (..), RippleScoreResult, mkRippleScoreResult)
+import CabalDepGraph.Types (AppError, ModuleCount, PackageName, mkModuleCount, unModuleCount, unPackageName)
+import Data.List (sortBy)
+import Data.Maybe (fromMaybe)
+import Data.Ord (Down (..))
+import qualified Data.Set as Set
 
 {- | Compute the ripple score for a package: the weighted sum of module counts
 across all direct and transitive dependents (packages that depend on the
@@ -24,7 +29,9 @@ graph.
 RIPPLE_SCORE-FR-001 / RIPPLE_SCORE-FR-002 / RIPPLE_SCORE-EDGE-001
 -}
 rippleScore :: DepGraph -> PackageName -> Either AppError RippleScoreResult
-rippleScore _graph _pkg = error "rippleScore: not implemented"
+rippleScore graph pkg = do
+    contributors <- rippleScoreContributors graph pkg
+    Right (mkRippleScoreResult pkg contributors)
 
 {- | Compute the per-package module-count breakdown for all direct and
 transitive dependents (blast radius) of the given package.
@@ -38,7 +45,14 @@ rippleScoreContributors ::
     DepGraph ->
     PackageName ->
     Either AppError [(PackageName, ModuleCount)]
-rippleScoreContributors _graph _pkg = error "rippleScoreContributors: not implemented"
+rippleScoreContributors graph pkg = do
+    br <- blastRadius graph pkg
+    let dependents = Set.toList (brPackages br)
+        withCounts =
+            map
+                (\p -> (p, fromMaybe (mkModuleCount 0) (moduleCountOf graph p)))
+                dependents
+    Right (sortContributors withCounts)
 
 {- | Sort a contributors list: primary key is module count descending, secondary
 key is package name ascending (deterministic tie-breaking).
@@ -46,4 +60,7 @@ key is package name ascending (deterministic tie-breaking).
 RIPPLE_SCORE-FR-002 (deterministic ordering)
 -}
 sortContributors :: [(PackageName, ModuleCount)] -> [(PackageName, ModuleCount)]
-sortContributors _contributors = error "sortContributors: not implemented"
+sortContributors =
+    sortBy $ \(na, ma) (nb, mb) ->
+        compare (Down (unModuleCount ma)) (Down (unModuleCount mb))
+            <> compare (unPackageName na) (unPackageName nb)
