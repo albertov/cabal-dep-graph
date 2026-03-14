@@ -63,8 +63,10 @@ import CabalDepGraph.Output.Json (
  )
 import CabalDepGraph.Output.Terminal (
     renderBlastRadiusTerminal,
+    renderDeltaTerminalSuffix,
     renderDepWeightTerminal,
     renderDepthTerminal,
+    renderEvolutionSeriesTerminal,
     renderHubScoreTerminal,
     renderRippleReportTerminal,
     renderRippleScoreTerminal,
@@ -326,7 +328,7 @@ runOnGraphDelta opts baseGraph headGraph =
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderDepthTerminal cm headResult <> "\n-- delta: " <> annotationMarker status)
+                            (renderDeltaTerminalSuffix (renderDepthTerminal cm headResult) status)
                             (aesonToText (renderDepthDeltaJson headResult status))
                             (renderDepthHtml headResult)
                 exitCode = depthLintExitCode (cliLint opts) headResult
@@ -339,7 +341,7 @@ runOnGraphDelta opts baseGraph headGraph =
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderDepthTerminal cm headResult <> "\n-- delta: " <> annotationMarker status)
+                            (renderDeltaTerminalSuffix (renderDepthTerminal cm headResult) status)
                             (aesonToText (renderDepthDeltaJson headResult status))
                             (renderDepthHtml headResult)
                 exitCode = depthLintExitCode (cliLint opts) headResult
@@ -458,7 +460,7 @@ runOnGraphDelta opts baseGraph headGraph =
                         txt =
                             renderForFormat (cliOutput opts) $
                                 TripleR
-                                    (renderRippleScoreTerminal cm headResult <> "\n-- delta: " <> annotationMarker ann)
+                                    (renderDeltaTerminalSuffix (renderRippleScoreTerminal cm headResult) ann)
                                     ( aesonToText
                                         ( object
                                             [ "package" .= unPackageName (rsPackage headResult)
@@ -487,7 +489,7 @@ runOnGraphDelta opts baseGraph headGraph =
                         txt =
                             renderForFormat (cliOutput opts) $
                                 TripleR
-                                    (renderRippleScoreTerminal cm baseResult <> "\n-- delta: " <> annotationMarker ann)
+                                    (renderDeltaTerminalSuffix (renderRippleScoreTerminal cm baseResult) ann)
                                     ( aesonToText
                                         ( object
                                             [ "package" .= unPackageName (rsPackage baseResult)
@@ -900,8 +902,8 @@ renderDepthDeltaJson r ann =
 
 -- | Render blast-radius delta for terminal output.
 renderBlastRadiusDeltaTerminal :: BlastRadiusResult -> BlastRadiusResult -> DeltaAnnotation -> Text
-renderBlastRadiusDeltaTerminal _base hd ann =
-    renderBlastRadiusTerminal NoColor hd <> "\n-- delta: " <> annotationMarker ann
+renderBlastRadiusDeltaTerminal _base hd =
+    renderDeltaTerminalSuffix (renderBlastRadiusTerminal NoColor hd)
 
 -- | Render blast-radius delta for HTML output.
 renderBlastRadiusDeltaHtml :: BlastRadiusResult -> DeltaAnnotation -> Text
@@ -910,8 +912,8 @@ renderBlastRadiusDeltaHtml hd ann =
 
 -- | Render dep-weight delta for terminal output.
 renderDepWeightDeltaTerminal :: DepWeightResult -> DepWeightResult -> DeltaAnnotation -> Text
-renderDepWeightDeltaTerminal _base hd ann =
-    renderDepWeightTerminal NoColor hd <> "\n-- delta: " <> annotationMarker ann
+renderDepWeightDeltaTerminal _base hd =
+    renderDeltaTerminalSuffix (renderDepWeightTerminal NoColor hd)
 
 -- | Render dep-weight delta for HTML output.
 renderDepWeightDeltaHtml :: DepWeightResult -> DeltaAnnotation -> Text
@@ -1080,7 +1082,7 @@ runEvolutionCommand ops opts =
                              in Right $ case cliOutput opts of
                                     Html -> renderEvolutionHtml annotated
                                     Json -> renderEvolutionJson annotated
-                                    _ -> renderEvolutionSeries annotated
+                                    _ -> renderEvolutionSeriesTerminal annotated
 
 {- | Run the metric for a single revision.
 
@@ -1167,29 +1169,6 @@ annotateEvolutionStates (pt : rest) =
     transition Nothing (Just _) = EvolutionNew
     transition (Just _) (Just _) = EvolutionPresent
     transition (Just _) Nothing = EvolutionRemoved
-
-{- | Render an evolution series as newline-separated lines.
-
-Format per line: @<sha> <STATE>[ <value>]@
-Value is appended only for NEW and PRESENT states.
-ABSENT and REMOVED lines never include a numeric value.
--}
-renderEvolutionSeries :: [EvolutionPoint (EvolutionValue Text)] -> Text
-renderEvolutionSeries = T.unlines . map renderPoint
-  where
-    renderPoint pt =
-        let sha = unCommitSHA (epCommit pt)
-            ev = epValue pt
-            stateLabel = case evState ev of
-                EvolutionAbsent -> "ABSENT"
-                EvolutionNew -> "NEW"
-                EvolutionPresent -> "PRESENT"
-                EvolutionRemoved -> "REMOVED"
-         in case (evState ev, evValue ev) of
-                (EvolutionAbsent, _) -> sha <> " " <> stateLabel
-                (EvolutionRemoved, _) -> sha <> " " <> stateLabel
-                (_, Just v) -> sha <> " " <> stateLabel <> " " <> v
-                (_, Nothing) -> sha <> " " <> stateLabel
 
 {- | Render an evolution series as a JSON object.
 

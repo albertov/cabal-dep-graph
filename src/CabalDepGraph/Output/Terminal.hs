@@ -22,6 +22,9 @@ module CabalDepGraph.Output.Terminal (
     -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
     renderDepWeightTerminal,
     renderRippleScoreTerminal,
+    -- * Delta / evolution terminal helpers (cabal-graph-9mb.9.3)
+    renderDeltaTerminalSuffix,
+    renderEvolutionSeriesTerminal,
 ) where
 
 import CabalDepGraph.Output.Types (ColorMode (..))
@@ -41,7 +44,16 @@ import CabalDepGraph.Score.Types (
     WhyPathAnnotation (..),
     unRippleScore,
  )
-import CabalDepGraph.Types (Delta (..), unModuleCount, unPackageName)
+import CabalDepGraph.Types (
+    Delta (..),
+    DeltaAnnotation (..),
+    EvolutionPoint (..),
+    EvolutionState (..),
+    EvolutionValue (..),
+    unCommitSHA,
+    unModuleCount,
+    unPackageName,
+ )
 import Data.List (sort)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Set as Set
@@ -699,3 +711,68 @@ renderRippleScoreTerminal _colorMode result =
         header = "Ripple Score for " <> pkg <> ": " <> T.pack (show score) <> " (blast radius: " <> T.pack (show blastCnt) <> ")\n"
         rows = T.concat ["  " <> unPackageName p <> ": " <> T.pack (show (unModuleCount m)) <> "\n" | (p, m) <- rsTopContributors result]
      in header <> rows
+
+------------------------------------------------------------------------
+-- Delta / evolution terminal helpers (cabal-graph-9mb.9.3)
+------------------------------------------------------------------------
+
+{- | Map a 'DeltaAnnotation' to its short text marker.
+
+Used for both inline suffixes (@"-- delta: \<STATUS\>"@) and evolution
+state labels.  Centralised here so Runner and tests share one source of
+truth for annotation text.
+
+cabal-graph-9mb.9.3
+-}
+deltaAnnotationText :: DeltaAnnotation -> Text
+deltaAnnotationText New = "NEW"
+deltaAnnotationText Removed = "REMOVED"
+deltaAnnotationText Changed = "CHANGED"
+deltaAnnotationText Unchanged = "UNCHANGED"
+
+{- | Append a @"\\n-- delta: \<STATUS\>"@ suffix to a terminal-rendered value.
+
+This captures the pattern that appears throughout @Runner.runOnGraphDelta@
+for blast-radius, dep-weight, ripple-score, depth, and hub-score commands:
+
+@
+renderFooTerminal cm result \<\> "\\n-- delta: " \<\> annotationMarker status
+@
+
+The newline prefix ensures the suffix appears on its own line, separated
+from the base output.
+
+cabal-graph-9mb.9.3 / DELTA_MODE-FR-005
+-}
+renderDeltaTerminalSuffix :: Text -> DeltaAnnotation -> Text
+renderDeltaTerminalSuffix baseText ann =
+    baseText <> "\n-- delta: " <> deltaAnnotationText ann
+
+{- | Render an evolution series as newline-separated lines for terminal output.
+
+Format per line: @\<sha\> \<STATE\>[ \<value\>]@
+
+Value is appended only for NEW and PRESENT states (when 'evValue' is @Just@).
+ABSENT and REMOVED lines never include a numeric value.
+
+This is the canonical terminal evolution renderer; @Runner.runEvolutionCommand@
+routes @Terminal@ output through this function.
+
+cabal-graph-9mb.9.3 / EVOLUTION_MODE-SC-003 / EVOLUTION_MODE-SC-017
+-}
+renderEvolutionSeriesTerminal :: [EvolutionPoint (EvolutionValue Text)] -> Text
+renderEvolutionSeriesTerminal = T.unlines . map renderPoint
+  where
+    renderPoint pt =
+        let sha = unCommitSHA (epCommit pt)
+            ev = epValue pt
+            stateLabel = case evState ev of
+                EvolutionAbsent -> "ABSENT"
+                EvolutionNew -> "NEW"
+                EvolutionPresent -> "PRESENT"
+                EvolutionRemoved -> "REMOVED"
+         in case (evState ev, evValue ev) of
+                (EvolutionAbsent, _) -> sha <> " " <> stateLabel
+                (EvolutionRemoved, _) -> sha <> " " <> stateLabel
+                (_, Just v) -> sha <> " " <> stateLabel <> " " <> v
+                (_, Nothing) -> sha <> " " <> stateLabel

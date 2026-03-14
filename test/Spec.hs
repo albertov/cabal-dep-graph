@@ -35,7 +35,9 @@ import CabalDepGraph.Output.Json (
 import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
 import CabalDepGraph.Output.Terminal (
     renderBlastRadiusTerminal,
+    renderDeltaTerminalSuffix,
     renderDepthTerminal,
+    renderEvolutionSeriesTerminal,
     renderHubScoreTerminal,
     renderRippleReportTerminal,
     renderWhyDependsDeltaTerminal,
@@ -8435,6 +8437,118 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- safeRunMetric might coerce failure to "0" which renderEvolutionHtml
                             -- would wrap in a cell as " 0", falsely encoding the absent state.
                             T.isInfixOf "> 0<" txt `shouldBe` False
+
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.9.3: Terminal.renderDeltaTerminalSuffix tests
+        -- -----------------------------------------------------------------------
+        describe "cabal-graph-9mb.9.3: Terminal.renderDeltaTerminalSuffix" $ do
+            -- | Lock that the suffix appends exactly "-- delta: <STATUS>" once.
+            it "appends \"-- delta: CHANGED\" exactly once for Changed annotation" $
+                let base = "some output\n"
+                    result = renderDeltaTerminalSuffix base Changed
+                 in do
+                        -- The suffix must appear exactly once.
+                        T.count "-- delta: CHANGED" result `shouldBe` 1
+                        -- The base output is preserved verbatim.
+                        T.isPrefixOf base result `shouldBe` True
+
+            it "appends \"-- delta: UNCHANGED\" exactly once for Unchanged annotation" $
+                let base = "hub score\n"
+                    result = renderDeltaTerminalSuffix base Unchanged
+                 in T.count "-- delta: UNCHANGED" result `shouldBe` 1
+
+            it "appends \"-- delta: NEW\" exactly once for New annotation" $
+                let result = renderDeltaTerminalSuffix "pkg info\n" New
+                 in T.count "-- delta: NEW" result `shouldBe` 1
+
+            it "appends \"-- delta: REMOVED\" exactly once for Removed annotation" $
+                let result = renderDeltaTerminalSuffix "pkg info\n" Removed
+                 in T.count "-- delta: REMOVED" result `shouldBe` 1
+
+            it "suffix is on its own line (newline before \"-- delta:\")" $
+                let result = renderDeltaTerminalSuffix "base output\n" Changed
+                 in T.isInfixOf "\n-- delta: CHANGED" result `shouldBe` True
+
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.9.3: Terminal.renderEvolutionSeriesTerminal tests
+        -- -----------------------------------------------------------------------
+        describe "cabal-graph-9mb.9.3: Terminal.renderEvolutionSeriesTerminal" $ do
+            let sha1T = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" :: T.Text
+                sha2T = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" :: T.Text
+                sha3T = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3" :: T.Text
+                mkSha t =
+                    either (error $ "bad sha: " <> T.unpack t) id (mkCommitSHA t)
+                sha1 = mkSha sha1T
+                sha2 = mkSha sha2T
+                sha3 = mkSha sha3T
+                epoch1 = UTCTime (fromGregorian 2025 1 1) 0
+                epoch2 = UTCTime (fromGregorian 2025 1 2) 0
+                epoch3 = UTCTime (fromGregorian 2025 1 3) 0
+                mkPt sha ts st mv =
+                    EvolutionPoint sha ts (EvolutionValue st mv)
+
+            it "renders ABSENT rows as \"<sha> ABSENT\" with no value" $ do
+                let pts =
+                        [ mkPt sha1 epoch1 EvolutionAbsent Nothing
+                        ]
+                    out = renderEvolutionSeriesTerminal pts
+                    ls = T.lines out
+                -- First (and only non-empty) line: "<sha1> ABSENT"
+                filter (not . T.null) ls
+                    `shouldBe` [sha1T <> " ABSENT"]
+
+            it "renders REMOVED rows as \"<sha> REMOVED\" with no value" $ do
+                let pts =
+                        [ mkPt sha1 epoch1 EvolutionRemoved Nothing
+                        ]
+                    out = renderEvolutionSeriesTerminal pts
+                    ls = filter (not . T.null) (T.lines out)
+                ls `shouldBe` [sha1T <> " REMOVED"]
+
+            it "renders NEW rows as \"<sha> NEW <value>\" when value is Just" $ do
+                let pts =
+                        [ mkPt sha1 epoch1 EvolutionNew (Just "42")
+                        ]
+                    out = renderEvolutionSeriesTerminal pts
+                    ls = filter (not . T.null) (T.lines out)
+                ls `shouldBe` [sha1T <> " NEW 42"]
+
+            it "renders PRESENT rows as \"<sha> PRESENT <value>\" when value is Just" $ do
+                let pts =
+                        [ mkPt sha2 epoch2 EvolutionPresent (Just "7")
+                        ]
+                    out = renderEvolutionSeriesTerminal pts
+                    ls = filter (not . T.null) (T.lines out)
+                ls `shouldBe` [sha2T <> " PRESENT 7"]
+
+            it "renders multi-point series with one line per point in order" $ do
+                let pts =
+                        [ mkPt sha1 epoch1 EvolutionNew (Just "10")
+                        , mkPt sha2 epoch2 EvolutionPresent (Just "11")
+                        , mkPt sha3 epoch3 EvolutionAbsent Nothing
+                        ]
+                    out = renderEvolutionSeriesTerminal pts
+                    ls = filter (not . T.null) (T.lines out)
+                ls
+                    `shouldBe` [ sha1T <> " NEW 10"
+                               , sha2T <> " PRESENT 11"
+                               , sha3T <> " ABSENT"
+                               ]
+
+            it "output is identical to the behaviour previously in Runner.renderEvolutionSeries" $ do
+                -- Regression: renderEvolutionSeriesTerminal MUST produce the same
+                -- text as the removed Runner.renderEvolutionSeries function did.
+                let pts =
+                        [ mkPt sha1 epoch1 EvolutionNew (Just "5")
+                        , mkPt sha2 epoch2 EvolutionRemoved Nothing
+                        ]
+                    out = renderEvolutionSeriesTerminal pts
+                -- Expected format is T.unlines of the rendered lines.
+                out
+                    `shouldBe` T.unlines
+                        [ sha1T <> " NEW 5"
+                        , sha2T <> " REMOVED"
+                        ]
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
