@@ -112,6 +112,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, isSuffixOf, sort, sortBy)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Ord (Down (..), comparing)
 import Data.Set qualified as Set
 import Data.Text qualified as T
@@ -1823,6 +1824,209 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- both assertions below will fail at RED.
                     T.isInfixOf sha1BT txt `shouldBe` True
                     T.isInfixOf sha2BT txt `shouldBe` True
+
+        -- -----------------------------------------------------------------------
+        -- Package add/remove semantics — bead cabal-graph-9mb.15.5
+        -- -----------------------------------------------------------------------
+
+        -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-016
+        -- When a package does not exist at commit1, appears at commit2, and is
+        -- still present at commit3, the terminal evolution output MUST contain
+        -- explicit state tokens: ABSENT at commit1, NEW at commit2, PRESENT at
+        -- commit3.  safeRunMetric currently coerces missing-package failures to
+        -- the empty string — no state token is emitted — so all three token
+        -- assertions fail at RED.
+        it "EVOLUTION_MODE-EDGE-003/SC-016: package appearing at commit2 yields ABSENT/NEW/PRESENT tokens in terminal output" $ do
+            let sha1NewT = "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+                sha2NewT = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+                sha3NewT = "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+                rev1New = mkRev sha1NewT
+                rev2New = mkRev sha2NewT
+                rev3New = mkRev sha3NewT
+                sha1New = case mkCommitSHA sha1NewT of
+                    Right s -> s
+                    Left e -> error $ "bad sha1New: " <> e
+                sha2New = case mkCommitSHA sha2NewT of
+                    Right s -> s
+                    Left e -> error $ "bad sha2New: " <> e
+                sha3New = case mkCommitSHA sha3NewT of
+                    Right s -> s
+                    Left e -> error $ "bad sha3New: " <> e
+                ts1New = UTCTime (fromGregorian 2026 1 1) 0
+                ts2New = UTCTime (fromGregorian 2026 1 2) 0
+                ts3New = UTCTime (fromGregorian 2026 1 3) 0
+                -- evo-new does NOT exist at rev1, appears at rev2, still present at rev3.
+                -- evo-anchor exists at all revisions to ensure valid graphs are built.
+                anchorBytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          evo-anchor"
+                            , "version:       0.1.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  build-depends: base >=4.17 && <5"
+                            , "  default-language: GHC2021"
+                            ]
+                evoNewBytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          evo-new"
+                            , "version:       0.1.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  build-depends: base >=4.17 && <5, evo-anchor"
+                            , "  default-language: GHC2021"
+                            ]
+                -- Fixture store: rev1 has only anchor, rev2/rev3 have anchor + evo-new.
+                storeNew =
+                    Map.fromList
+                        [ ((rev1New, "evo-anchor.cabal"), anchorBytes)
+                        , ((rev2New, "evo-anchor.cabal"), anchorBytes)
+                        , ((rev2New, "evo-new.cabal"), evoNewBytes)
+                        , ((rev3New, "evo-anchor.cabal"), anchorBytes)
+                        , ((rev3New, "evo-new.cabal"), evoNewBytes)
+                        ]
+                rangeNew = EvolutionRange (mkRev "add-from") (mkRev "add-to")
+                ioOpsNew =
+                    GitOps
+                        { listFiles = \rev ->
+                            pure [path | (r, path) <- Map.keys storeNew, r == rev, ".cabal" `isSuffixOf` path]
+                        , readFile = \rev path ->
+                            pure (fromMaybe "" (Map.lookup (rev, path) storeNew))
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom rangeNew && to == erTo rangeNew
+                                then
+                                    pure
+                                        [ (sha1New, ts1New)
+                                        , (sha2New, ts2New)
+                                        , (sha3New, ts3New)
+                                        ]
+                                else pure []
+                        }
+                optsNew =
+                    CliOptions
+                        { cliCommand = CmdBlastRadius (mkPackageName "evo-new")
+                        , cliEvolution = Just rangeNew
+                        , cliDelta = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Nothing
+                        }
+            resultNew <- runEvolutionCommand ioOpsNew optsNew
+            case resultNew of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right txt -> do
+                    -- SC-016: before the package appears, output must be ABSENT (not empty string).
+                    -- RED: safeRunMetric coerces the failure to "" — no ABSENT token emitted.
+                    T.isInfixOf (sha1NewT <> " ABSENT") txt `shouldBe` True
+                    -- SC-016: first appearance must be marked NEW.
+                    -- RED: safeRunMetric emits only the blast-radius count, not NEW.
+                    T.isInfixOf (sha2NewT <> " NEW") txt `shouldBe` True
+                    -- EDGE-003: subsequent presence must be marked PRESENT.
+                    -- RED: safeRunMetric emits only the blast-radius count, not PRESENT.
+                    T.isInfixOf (sha3NewT <> " PRESENT") txt `shouldBe` True
+
+        -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-017
+        -- When a package exists at commit1, is removed at commit2, and absent at
+        -- commit3, the terminal evolution output MUST contain: PRESENT at commit1,
+        -- REMOVED at commit2, ABSENT at commit3.  safeRunMetric coerces the
+        -- post-removal failure to empty string — no state token — so all three fail.
+        it "EVOLUTION_MODE-EDGE-003/SC-017: package removed at commit2 yields PRESENT/REMOVED/ABSENT tokens in terminal output" $ do
+            let sha1RmT = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                sha2RmT = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                sha3RmT = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+                rev1Rm = mkRev sha1RmT
+                rev2Rm = mkRev sha2RmT
+                rev3Rm = mkRev sha3RmT
+                sha1Rm = case mkCommitSHA sha1RmT of
+                    Right s -> s
+                    Left e -> error $ "bad sha1Rm: " <> e
+                sha2Rm = case mkCommitSHA sha2RmT of
+                    Right s -> s
+                    Left e -> error $ "bad sha2Rm: " <> e
+                sha3Rm = case mkCommitSHA sha3RmT of
+                    Right s -> s
+                    Left e -> error $ "bad sha3Rm: " <> e
+                ts1Rm = UTCTime (fromGregorian 2026 2 1) 0
+                ts2Rm = UTCTime (fromGregorian 2026 2 2) 0
+                ts3Rm = UTCTime (fromGregorian 2026 2 3) 0
+                -- evo-remove exists at rev1, is removed at rev2/rev3.
+                -- evo-stable exists at all revisions.
+                stableBytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          evo-stable"
+                            , "version:       0.1.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  build-depends: base >=4.17 && <5"
+                            , "  default-language: GHC2021"
+                            ]
+                evoRemoveBytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          evo-remove"
+                            , "version:       0.1.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  build-depends: base >=4.17 && <5, evo-stable"
+                            , "  default-language: GHC2021"
+                            ]
+                -- Fixture store: rev1 has stable + evo-remove; rev2/rev3 have only stable.
+                storeRm =
+                    Map.fromList
+                        [ ((rev1Rm, "evo-stable.cabal"), stableBytes)
+                        , ((rev1Rm, "evo-remove.cabal"), evoRemoveBytes)
+                        , ((rev2Rm, "evo-stable.cabal"), stableBytes)
+                        , ((rev3Rm, "evo-stable.cabal"), stableBytes)
+                        ]
+                rangeRm = EvolutionRange (mkRev "rm-from") (mkRev "rm-to")
+                ioOpsRm =
+                    GitOps
+                        { listFiles = \rev ->
+                            pure [path | (r, path) <- Map.keys storeRm, r == rev, ".cabal" `isSuffixOf` path]
+                        , readFile = \rev path ->
+                            pure (fromMaybe "" (Map.lookup (rev, path) storeRm))
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom rangeRm && to == erTo rangeRm
+                                then
+                                    pure
+                                        [ (sha1Rm, ts1Rm)
+                                        , (sha2Rm, ts2Rm)
+                                        , (sha3Rm, ts3Rm)
+                                        ]
+                                else pure []
+                        }
+                optsRm =
+                    CliOptions
+                        { cliCommand = CmdBlastRadius (mkPackageName "evo-remove")
+                        , cliEvolution = Just rangeRm
+                        , cliDelta = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Nothing
+                        }
+            resultRm <- runEvolutionCommand ioOpsRm optsRm
+            case resultRm of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right txt -> do
+                    -- EDGE-003: package present at rev1 must be PRESENT (not just a count).
+                    -- RED: safeRunMetric emits only the numeric blast-radius value, not PRESENT.
+                    T.isInfixOf (sha1RmT <> " PRESENT") txt `shouldBe` True
+                    -- SC-017: first commit after removal must be marked REMOVED.
+                    -- RED: safeRunMetric coerces failure to "" — no REMOVED token.
+                    T.isInfixOf (sha2RmT <> " REMOVED") txt `shouldBe` True
+                    -- SC-017: subsequent absent commits must be ABSENT.
+                    -- RED: safeRunMetric coerces failure to "" — no ABSENT token.
+                    T.isInfixOf (sha3RmT <> " ABSENT") txt `shouldBe` True
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
@@ -7597,6 +7801,84 @@ spec = describe "CabalDepGraph scaffold" $ do
                             )
                                 `shouldBe` True
 
+            -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-016 / EVOLUTION_MODE-SC-017
+            -- HTML evolution rows MUST carry a data-state attribute so that the browser
+            -- can colour-code and filter by package lifecycle state (ABSENT/NEW/PRESENT/
+            -- REMOVED).  The current renderEvolutionHtml emits rows without data-state
+            -- and renders empty-string values as-is (not as "ABSENT").
+            -- RED: both assertions below fail against the current implementation.
+            describe "EVOLUTION_MODE-EDGE-003/SC-016/SC-017: Html evolution rows carry data-state and ABSENT text" $ do
+                let sha1StT = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+                    sha2StT = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+                    sha1St = case mkCommitSHA sha1StT of
+                        Right s -> s
+                        Left e -> error $ "bad sha1St: " <> e
+                    sha2St = case mkCommitSHA sha2StT of
+                        Right s -> s
+                        Left e -> error $ "bad sha2St: " <> e
+                    fakeTS1St = UTCTime (fromGregorian 2026 3 1) 0
+                    fakeTS2St = UTCTime (fromGregorian 2026 3 2) 0
+                    -- rev1: package absent (empty graph), rev2: package absent too.
+                    -- We deliberately use an empty graph so that blastRadius fails on the
+                    -- queried package, making safeRunMetric return "" — the absent case.
+                    rangeSt = EvolutionRange (mkRev "state-from") (mkRev "state-to")
+                    ioOpsSt =
+                        GitOps
+                            { listFiles = \_rev -> pure []
+                            , readFile = \_rev _path -> pure ""
+                            , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                            , logCabalCommits = \from to ->
+                                if from == erFrom rangeSt && to == erTo rangeSt
+                                    then pure [(sha1St, fakeTS1St), (sha2St, fakeTS2St)]
+                                    else pure []
+                            }
+                    optsSt =
+                        CliOptions
+                            { cliCommand = CmdBlastRadius (mkPackageName "absent-pkg")
+                            , cliEvolution = Just rangeSt
+                            , cliDelta = Nothing
+                            , cliOutput = Html
+                            , cliLint = Nothing
+                            }
+
+                it "EVOLUTION_MODE-EDGE-003/SC-016: Html evolution rows include a data-state marker attribute" $ do
+                    result <- runEvolutionCommand ioOpsSt optsSt
+                    case result of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right txt ->
+                            -- Every row should carry data-state="..." so browser JS can
+                            -- distinguish ABSENT/NEW/PRESENT/REMOVED states visually.
+                            -- renderEvolutionHtml emits rows with no data-state → RED failure.
+                            T.isInfixOf "data-state=" txt `shouldBe` True
+
+                it "EVOLUTION_MODE-EDGE-003/SC-016: Html evolution absent rows display ABSENT not empty string" $ do
+                    result <- runEvolutionCommand ioOpsSt optsSt
+                    case result of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right txt ->
+                            -- When a package is absent at a commit, the cell value must be
+                            -- the literal text "ABSENT" (not "0", not empty, not blank).
+                            -- safeRunMetric coerces failures to "" → renderEvolutionHtml
+                            -- renders that empty string verbatim → "ABSENT" absent → RED.
+                            T.isInfixOf "ABSENT" txt `shouldBe` True
+
+                it "EVOLUTION_MODE-EDGE-003: Html evolution absent values do not render as >0< (absence must not be falsely encoded as zero)" $ do
+                    result <- runEvolutionCommand ioOpsSt optsSt
+                    case result of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right txt ->
+                            -- Absence must not be encoded as ">0<" — the zero count of an
+                            -- absent package. renderEvolutionHtml currently emits epValue
+                            -- verbatim; if safeRunMetric ever returns "0" the cell would
+                            -- falsely encode absence as a zero count. Either way, absence
+                            -- must be "ABSENT" (tested above) and must NOT appear as ">0<".
+                            T.isInfixOf ">0<" txt `shouldBe` False
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
