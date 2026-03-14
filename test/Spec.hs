@@ -7310,6 +7310,63 @@ spec = describe "CabalDepGraph scaffold" $ do
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
+        -- | DELTA_MODE-FR-005 / cabal-graph-9mb.5.3: ripple-report row annotation
+        -- must be CHANGED when any emitted row field changes, not only ripple score.
+        --
+        -- Current implementation: rowAnnotation in runOnGraphDelta CmdRippleReport
+        -- compares ONLY rrRippleScore (keys baseRowMap on score). A package whose
+        -- ripple score stays equal but whose fan-in / blast-radius fields change
+        -- will incorrectly receive UNCHANGED instead of CHANGED.
+        --
+        -- Fixture:
+        --   base: rr-row-shared (standalone, no dependents)
+        --   head: rr-row-shared + rr-row-zero-mod (0 modules, depends on rr-row-shared)
+        --
+        -- Effect on rr-row-shared between base and head:
+        --   rrRippleScore : 0  -> 0   (unchanged: rr-row-zero-mod contributes 0 modules)
+        --   rrFanIn       : 0  -> 1   (CHANGED: rr-row-zero-mod now depends on it)
+        --   rrBlastRadius : 0  -> 1   (CHANGED: rr-row-zero-mod is in blast set)
+        --
+        -- Expected: rowStatuses entry for rr-row-shared has status == "CHANGED".
+        -- Actual (current bug): status == "UNCHANGED" (score-only comparison).
+        -- This test FAILS on the current implementation -> RED.
+        it "DELTA_MODE-FR-005 / cabal-graph-9mb.5.3: ripple-report rowStatuses CHANGED when fan-in changes with equal ripple score" $ do
+            -- | DELTA_MODE-FR-005: "ripple-report row SHALL be CHANGED when any emitted field changes" | spec
+            let pkgRrRowShared =
+                    mkPackageInfo
+                        (mkPackageName "rr-row-shared")
+                        "rr-row-shared.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                pkgRrRowZeroMod =
+                    mkPackageInfo
+                        (mkPackageName "rr-row-zero-mod")
+                        "rr-row-zero-mod.cabal"
+                        (Set.fromList [mkPackageName "rr-row-shared"])
+                        (mkModuleCount 0)
+                rrRowOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgRrRowShared], buildGraph [pkgRrRowShared, pkgRrRowZeroMod]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rrRowOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- The rowStatuses JSON array must contain an entry for rr-row-shared
+                            -- with status "CHANGED" (fanIn grew 0->1, blastRadius grew 0->1).
+                            -- Current implementation keys only on rrRippleScore (both 0) -> emits
+                            -- "UNCHANGED" -> this assertion FAILS on the current implementation.
+                            rrOutput rr
+                                `shouldSatisfy` T.isInfixOf "\"package\":\"rr-row-shared\",\"status\":\"CHANGED\""
+
         -- Note on resolveDeltaRangeIO (DELTA_MODE-FR-001 / SC-005 / SC-006):
         -- The IO variant in app/Main.hs (resolveDeltaRangeIO) mirrors the pure
         -- resolveDeltaRange in CabalDepGraph.Delta exactly, lifted to IO.
