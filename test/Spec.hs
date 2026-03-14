@@ -39,7 +39,7 @@ import CabalDepGraph.Output.Types (
     OutputFormat (..),
  )
 import CabalDepGraph.Query.BlastRadius (blastRadius)
-import CabalDepGraph.Query.DepWeight (depWeight)
+import CabalDepGraph.Query.DepWeight (closureFrom, depWeight)
 import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
@@ -2946,6 +2946,43 @@ spec = describe "CabalDepGraph scaffold" $ do
                                             )
                                             (if src == tgt then [] else paths)
                                  in selfOk && pathsOk
+
+        -- \| DEP_WEIGHT-QA-001: depWeight total is non-negative for every package
+        -- \| and every ModuleCount entry in the breakdown is also non-negative.
+        prop "DEP_WEIGHT-QA-001: depWeight total and all breakdown entries are non-negative" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \pkg ->
+                    case depWeight g pkg of
+                        Left _ -> False
+                        Right result ->
+                            let totalNonNeg = unModuleCount (dwTotalWeight result) >= 0
+                                breakdownNonNeg =
+                                    all
+                                        (\(_, mc) -> unModuleCount mc >= 0)
+                                        (dwBreakdown result)
+                             in totalNonNeg && breakdownNonNeg
+
+        -- \| DEP_WEIGHT-QA-001: monotonicity over the dependency closure —
+        -- \| for any package p and each q in closure(p)\{p}, the total
+        -- \| dep-weight of p must be >= the total dep-weight of q, because
+        -- \| the closure of q is always a subset of the closure of p.
+        prop "DEP_WEIGHT-QA-001: depWeight is monotone over the dependency closure" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \pkg ->
+                    case depWeight g pkg of
+                        Left _ -> False
+                        Right pResult ->
+                            let closure = closureFrom (unDepGraph g) pkg
+                                deps = Set.toList (Set.delete pkg closure)
+                                pTotal = unModuleCount (dwTotalWeight pResult)
+                             in all
+                                    ( \q ->
+                                        case depWeight g q of
+                                            Left _ -> False
+                                            Right qResult ->
+                                                pTotal >= unModuleCount (dwTotalWeight qResult)
+                                    )
+                                    deps
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.JsonLines RED tests
