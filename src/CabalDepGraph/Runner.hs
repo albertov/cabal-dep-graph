@@ -77,6 +77,7 @@ import CabalDepGraph.Score.Types (
     HubScoreResult (..),
     ReportSummary (..),
     RippleReportResult (..),
+    RippleReportRow (..),
     RippleScoreResult (..),
     WhyDependsResult (..),
     mkRippleReportResult,
@@ -101,7 +102,8 @@ import CabalDepGraph.Types (
 import Control.Exception (SomeException, evaluate, try)
 import Data.Aeson (Value, encode, object, toJSON, (.=))
 import Data.Either (partitionEithers)
-import Data.List (isSuffixOf)
+import Data.List (isSuffixOf, sortBy)
+import Data.Ord (comparing)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -328,18 +330,33 @@ runOnGraphDelta opts baseGraph headGraph =
                 exitCode = depthLintExitCode (cliLint opts) headResult
             pure (RunResult txt exitCode)
         CmdHubScore Nothing -> do
-            -- DELTA_MODE-FR-005 / SC-007: compare hub scores between base and head,
-            -- annotating each result as NEW, CHANGED, or UNCHANGED.
+            -- DELTA_MODE-FR-005 / SC-007 / SC-008: compare hub scores between base and head,
+            -- annotating each result as NEW, CHANGED, UNCHANGED, or REMOVED.
+            -- cabal-graph-9mb.5.3: iterate over union(base, head) so base-only packages
+            -- are emitted as REMOVED entries, not silently dropped.
             let baseResults = hubScores baseGraph
                 headResults = hubScores headGraph
                 baseMap = Map.fromList [(hsPackage r, r) | r <- baseResults]
-                annotateHub r =
+                headMap = Map.fromList [(hsPackage r, r) | r <- headResults]
+                -- Annotate all head packages as NEW/CHANGED/UNCHANGED.
+                annotateHead r =
                     let ann = case Map.lookup (hsPackage r) baseMap of
                             Nothing -> New
                             Just br ->
                                 if hsScore r /= hsScore br then Changed else Unchanged
                      in (r, ann)
-                annotated = map annotateHub headResults
+                headAnnotated = map annotateHead headResults
+                -- Emit REMOVED entries for base-only packages (absent from head).
+                removedAnnotated =
+                    [ (br, Removed)
+                    | br <- baseResults
+                    , not (Map.member (hsPackage br) headMap)
+                    ]
+                -- Combine: head entries first (sorted by score desc), then REMOVED
+                -- entries sorted by package name for deterministic output.
+                annotated =
+                    headAnnotated
+                        <> sortByPkgName removedAnnotated
                 cm = colorModeOf (cliOutput opts)
                 txt =
                     renderForFormat (cliOutput opts) $
@@ -367,58 +384,137 @@ runOnGraphDelta opts baseGraph headGraph =
                             )
             pure (RunResult txt ExitSuccess)
         CmdHubScore (Just pkg) -> do
-            headResult <- hubScore headGraph pkg
-            -- DELTA_MODE-FR-005 / SC-007: annotate hub-score as CHANGED/UNCHANGED/NEW.
-            let ann = case hubScore baseGraph pkg of
-                    Left _ -> New
-                    Right baseResult ->
-                        if hsScore headResult /= hsScore baseResult then Changed else Unchanged
-                cm = colorModeOf (cliOutput opts)
-                txt =
-                    renderForFormat (cliOutput opts) $
-                        TripleR
-                            (renderHubScoreTerminal cm headResult <> " -- delta: " <> annotationMarker ann)
-                            ( aesonToText
-                                ( object
-                                    [ "package" .= unPackageName (hsPackage headResult)
-                                    , "score" .= hsScore headResult
-                                    , "status" .= annotationMarker ann
-                                    ]
-                                )
-                            )
-                            (renderHubScoreHtml headResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
-            pure (RunResult txt ExitSuccess)
+            -- DELTA_MODE-FR-005 / SC-007 / SC-008: annotate hub-score as NEW/CHANGED/UNCHANGED/REMOVED.
+            -- cabal-graph-9mb.5.3: when pkg absent from head but present in base,
+            -- return Right RunResult with REMOVED status (do NOT propagate Left UnknownPackage).
+            case (hubScore headGraph pkg, hubScore baseGraph pkg) of
+                (Right headResult, mBase) -> do
+                    let ann = case mBase of
+                            Left _ -> New
+                            Right baseResult ->
+                                if hsScore headResult /= hsScore baseResult then Changed else Unchanged
+                        cm = colorModeOf (cliOutput opts)
+                        txt =
+                            renderForFormat (cliOutput opts) $
+                                TripleR
+                                    (renderHubScoreTerminal cm headResult <> " -- delta: " <> annotationMarker ann)
+                                    ( aesonToText
+                                        ( object
+                                            [ "package" .= unPackageName (hsPackage headResult)
+                                            , "score" .= hsScore headResult
+                                            , "status" .= annotationMarker ann
+                                            ]
+                                        )
+                                    )
+                                    (renderHubScoreHtml headResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
+                    pure (RunResult txt ExitSuccess)
+                (Left _, Right baseResult) -> do
+                    -- pkg removed from head: use base data, annotate REMOVED.
+                    let ann = Removed
+                        cm = colorModeOf (cliOutput opts)
+                        txt =
+                            renderForFormat (cliOutput opts) $
+                                TripleR
+                                    (renderHubScoreTerminal cm baseResult <> " -- delta: " <> annotationMarker ann)
+                                    ( aesonToText
+                                        ( object
+                                            [ "package" .= unPackageName (hsPackage baseResult)
+                                            , "score" .= hsScore baseResult
+                                            , "status" .= annotationMarker ann
+                                            ]
+                                        )
+                                    )
+                                    (renderHubScoreHtml baseResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
+                    pure (RunResult txt ExitSuccess)
+                (Left err, Left _) ->
+                    -- pkg absent from both: genuine unknown package error.
+                    Left err
         CmdRippleScore pkg -> do
-            headResult <- rippleScore headGraph pkg
-            -- DELTA_MODE-FR-005 / SC-007: annotate ripple-score as CHANGED/UNCHANGED/NEW.
-            let ann = case rippleScore baseGraph pkg of
-                    Left _ -> New
-                    Right baseResult ->
-                        if rsScore headResult /= rsScore baseResult then Changed else Unchanged
-                cm = colorModeOf (cliOutput opts)
-                txt =
-                    renderForFormat (cliOutput opts) $
-                        TripleR
-                            (renderRippleScoreTerminal cm headResult <> "\n-- delta: " <> annotationMarker ann)
-                            ( aesonToText
-                                ( object
-                                    [ "package" .= unPackageName (rsPackage headResult)
-                                    , "score" .= unRippleScore (rsScore headResult)
-                                    , "status" .= annotationMarker ann
-                                    ]
-                                )
-                            )
-                            (renderRippleScoreHtml headResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
-                exitCode = lintExitCode (cliLint opts) headGraph
-            pure (RunResult txt exitCode)
+            -- DELTA_MODE-FR-005 / SC-007 / SC-008: annotate ripple-score as NEW/CHANGED/UNCHANGED/REMOVED.
+            -- cabal-graph-9mb.5.3: when pkg absent from head but present in base,
+            -- return Right RunResult with REMOVED status (do NOT propagate Left UnknownPackage).
+            case (rippleScore headGraph pkg, rippleScore baseGraph pkg) of
+                (Right headResult, mBase) -> do
+                    let ann = case mBase of
+                            Left _ -> New
+                            Right baseResult ->
+                                if rsScore headResult /= rsScore baseResult then Changed else Unchanged
+                        cm = colorModeOf (cliOutput opts)
+                        txt =
+                            renderForFormat (cliOutput opts) $
+                                TripleR
+                                    (renderRippleScoreTerminal cm headResult <> "\n-- delta: " <> annotationMarker ann)
+                                    ( aesonToText
+                                        ( object
+                                            [ "package" .= unPackageName (rsPackage headResult)
+                                            , "score" .= unRippleScore (rsScore headResult)
+                                            , "status" .= annotationMarker ann
+                                            ]
+                                        )
+                                    )
+                                    (renderRippleScoreHtml headResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
+                        exitCode = lintExitCode (cliLint opts) headGraph
+                    pure (RunResult txt exitCode)
+                (Left _, Right baseResult) -> do
+                    -- pkg removed from head: use base data, annotate REMOVED.
+                    let ann = Removed
+                        cm = colorModeOf (cliOutput opts)
+                        txt =
+                            renderForFormat (cliOutput opts) $
+                                TripleR
+                                    (renderRippleScoreTerminal cm baseResult <> "\n-- delta: " <> annotationMarker ann)
+                                    ( aesonToText
+                                        ( object
+                                            [ "package" .= unPackageName (rsPackage baseResult)
+                                            , "score" .= unRippleScore (rsScore baseResult)
+                                            , "status" .= annotationMarker ann
+                                            ]
+                                        )
+                                    )
+                                    (renderRippleScoreHtml baseResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
+                        exitCode = lintExitCode (cliLint opts) headGraph
+                    pure (RunResult txt exitCode)
+                (Left err, Left _) ->
+                    -- pkg absent from both: genuine unknown package error.
+                    Left err
         CmdRippleReport -> do
             let headReport = rippleReport headGraph
-                -- DELTA_MODE-FR-005 / SC-007: annotate ripple-report as CHANGED/UNCHANGED.
+                -- DELTA_MODE-FR-005 / SC-007 / SC-008: annotate ripple-report as CHANGED/UNCHANGED
+                -- and include per-item row annotations for NEW/REMOVED/CHANGED/UNCHANGED.
+                -- cabal-graph-9mb.5.3: add per-row status annotations in `rowStatuses` array.
                 baseReport = rippleReport baseGraph
                 ann =
                     if rsTotalRipple (rrSummary headReport) /= rsTotalRipple (rrSummary baseReport)
                         then Changed
                         else Unchanged
+                -- Build per-row delta map: package name -> annotation
+                baseRowMap = Map.fromList [(rrName row, rrRippleScore row) | row <- rrRows baseReport]
+                headRowMap = Map.fromList [(rrName row, rrRippleScore row) | row <- rrRows headReport]
+                rowAnnotation row =
+                    case Map.lookup (rrName row) baseRowMap of
+                        Nothing -> New
+                        Just baseScore ->
+                            if rrRippleScore row /= baseScore then Changed else Unchanged
+                -- REMOVED rows: base-only packages not present in head
+                removedRows =
+                    [ row
+                    | row <- rrRows baseReport
+                    , not (Map.member (rrName row) headRowMap)
+                    ]
+                -- Per-row status entries for rowStatuses JSON array
+                rowStatuses =
+                    [ object
+                        [ "package" .= unPackageName (rrName row)
+                        , "status" .= annotationMarker (rowAnnotation row)
+                        ]
+                    | row <- rrRows headReport
+                    ]
+                    <> [ object
+                            [ "package" .= unPackageName (rrName row)
+                            , "status" .= annotationMarker Removed
+                            ]
+                       | row <- sortByPkgNameRow removedRows
+                       ]
                 cm = colorModeOf (cliOutput opts)
                 txt =
                     renderForFormat (cliOutput opts) $
@@ -428,6 +524,7 @@ runOnGraphDelta opts baseGraph headGraph =
                                 ( object
                                     [ "report" .= renderRippleReportResult headReport
                                     , "status" .= annotationMarker ann
+                                    , "rowStatuses" .= rowStatuses
                                     ]
                                 )
                             )
@@ -456,6 +553,14 @@ paths in the head are annotated NEW.
 -}
 emptyWhyDependsResult :: PackageName -> PackageName -> WhyDependsResult
 emptyWhyDependsResult src tgt = mkWhyDependsResult src tgt [] False 0
+
+-- | Sort a list of (HubScoreResult, annotation) pairs by package name ascending.
+sortByPkgName :: [(HubScoreResult, DeltaAnnotation)] -> [(HubScoreResult, DeltaAnnotation)]
+sortByPkgName = sortBy (comparing (unPackageName . hsPackage . fst))
+
+-- | Sort a list of 'RippleReportRow' values by package name ascending.
+sortByPkgNameRow :: [RippleReportRow] -> [RippleReportRow]
+sortByPkgNameRow = sortBy (comparing (unPackageName . rrName))
 
 -- | Determine blast-radius delta annotation: CHANGED when count differs.
 blastRadiusDeltaAnnotation :: BlastRadiusResult -> BlastRadiusResult -> DeltaAnnotation
