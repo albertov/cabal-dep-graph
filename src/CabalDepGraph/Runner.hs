@@ -103,9 +103,9 @@ import Control.Exception (SomeException, evaluate, try)
 import Data.Aeson (Value, encode, object, toJSON, (.=))
 import Data.Either (partitionEithers)
 import Data.List (isSuffixOf, sortBy)
-import Data.Ord (comparing)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.Map.Strict as Map
+import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
@@ -481,7 +481,8 @@ runOnGraphDelta opts baseGraph headGraph =
             let headReport = rippleReport headGraph
                 -- DELTA_MODE-FR-005 / SC-007 / SC-008: annotate ripple-report as CHANGED/UNCHANGED
                 -- and include per-item row annotations for NEW/REMOVED/CHANGED/UNCHANGED.
-                -- cabal-graph-9mb.5.3: add per-row status annotations in `rowStatuses` array.
+                -- cabal-graph-9mb.5.3: add per-row status annotations in `rowStatuses` array,
+                -- Terminal rows, and HTML rows.
                 baseReport = rippleReport baseGraph
                 ann =
                     if rsTotalRipple (rrSummary headReport) /= rsTotalRipple (rrSummary baseReport)
@@ -509,17 +510,24 @@ runOnGraphDelta opts baseGraph headGraph =
                         ]
                     | row <- rrRows headReport
                     ]
-                    <> [ object
-                            [ "package" .= unPackageName (rrName row)
-                            , "status" .= annotationMarker Removed
-                            ]
-                       | row <- sortByPkgNameRow removedRows
-                       ]
-                cm = colorModeOf (cliOutput opts)
+                        <> [ object
+                                [ "package" .= unPackageName (rrName row)
+                                , "status" .= annotationMarker Removed
+                                ]
+                           | row <- sortByPkgNameRow removedRows
+                           ]
+                -- cabal-graph-9mb.5.3: per-row annotated terminal rendering
+                -- Each head row gets a " -- delta: <marker>" suffix; REMOVED rows are appended.
+                terminalDeltaOutput =
+                    rippleReportDeltaTerminal headReport removedRows rowAnnotation ann
+                -- cabal-graph-9mb.5.3: per-row annotated HTML rendering
+                -- Each head row gets an extra "Delta" cell; REMOVED rows appended with "REMOVED" cell.
+                htmlDeltaOutput =
+                    rippleReportDeltaHtml headReport removedRows rowAnnotation ann
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderRippleReportTerminal cm headReport <> "\n-- delta: " <> annotationMarker ann)
+                            terminalDeltaOutput
                             ( aesonToText
                                 ( object
                                     [ "report" .= renderRippleReportResult headReport
@@ -528,7 +536,7 @@ runOnGraphDelta opts baseGraph headGraph =
                                     ]
                                 )
                             )
-                            (renderRippleReportHtml headReport <> "<!-- delta: " <> annotationMarker ann <> " -->")
+                            htmlDeltaOutput
                 exitCode = rippleReportLintExitCode (cliLint opts) (cliDelta opts) headGraph headReport
             pure (RunResult txt exitCode)
         CmdHelp ->
@@ -561,6 +569,216 @@ sortByPkgName = sortBy (comparing (unPackageName . hsPackage . fst))
 -- | Sort a list of 'RippleReportRow' values by package name ascending.
 sortByPkgNameRow :: [RippleReportRow] -> [RippleReportRow]
 sortByPkgNameRow = sortBy (comparing (unPackageName . rrName))
+
+{- | Render a ripple report with per-row delta annotations for terminal output.
+
+cabal-graph-9mb.5.3 / DELTA_MODE-FR-005 / SC-007 / SC-008:
+Each head row is rendered with its annotation marker as a suffix comment.
+REMOVED rows (base-only) are appended, sorted by package name.
+The top-level status line is appended at the end.
+-}
+rippleReportDeltaTerminal ::
+    RippleReportResult ->
+    -- | Base-only (REMOVED) rows
+    [RippleReportRow] ->
+    -- | Per-row annotation function
+    (RippleReportRow -> DeltaAnnotation) ->
+    -- | Top-level annotation
+    DeltaAnnotation ->
+    Text
+rippleReportDeltaTerminal headReport removedRows rowAnnotation topAnn =
+    let s = rrSummary headReport
+        rows = rrRows headReport
+
+        summaryLine =
+            "Packages: "
+                <> T.pack (show (rsTotalPackages s))
+                <> "  Edges: "
+                <> T.pack (show (rsTotalEdges s))
+                <> "  Depth: "
+                <> T.pack (show (rsGraphDepth s))
+                <> "  Total ripple: "
+                <> T.pack (show (unRippleScore (rsTotalRipple s)))
+                <> "\n"
+
+        colHeader =
+            padRightR 7 "Name"
+                <> padRightR 8 "Ripple"
+                <> padRightR 7 "Blast"
+                <> padRightR 9 "Modules"
+                <> padRightR 8 "Fan-in"
+                <> "Fan-out"
+                <> "\n"
+
+        renderAnnotatedRow row =
+            padRightR 7 (unPackageName (rrName row))
+                <> padRightR 8 (T.pack (show (unRippleScore (rrRippleScore row))))
+                <> padRightR 7 (T.pack (show (rrBlastRadius row)))
+                <> padRightR 9 (T.pack (show (unModuleCount (rrModules row))))
+                <> padRightR 8 (T.pack (show (rrFanIn row)))
+                <> T.pack (show (rrFanOut row))
+                <> " -- delta: "
+                <> annotationMarker (rowAnnotation row)
+                <> "\n"
+
+        renderRemovedRow row =
+            padRightR 7 (unPackageName (rrName row))
+                <> padRightR 8 (T.pack (show (unRippleScore (rrRippleScore row))))
+                <> padRightR 7 (T.pack (show (rrBlastRadius row)))
+                <> padRightR 9 (T.pack (show (unModuleCount (rrModules row))))
+                <> padRightR 8 (T.pack (show (rrFanIn row)))
+                <> T.pack (show (rrFanOut row))
+                <> " -- delta: REMOVED"
+                <> "\n"
+
+        headRowsText = T.concat (map renderAnnotatedRow rows)
+        removedRowsText = T.concat (map renderRemovedRow (sortByPkgNameRow removedRows))
+     in "Ripple Report\n"
+            <> summaryLine
+            <> colHeader
+            <> headRowsText
+            <> removedRowsText
+            <> "\n-- delta: "
+            <> annotationMarker topAnn
+
+{- | Render a ripple report with per-row delta annotations for HTML output.
+
+cabal-graph-9mb.5.3 / DELTA_MODE-FR-005 / SC-007 / SC-008:
+Each head row is rendered with an extra "Delta" column containing the marker.
+REMOVED rows (base-only) are appended, sorted by package name.
+The top-level delta annotation is appended as an HTML comment.
+-}
+rippleReportDeltaHtml ::
+    RippleReportResult ->
+    -- | Base-only (REMOVED) rows
+    [RippleReportRow] ->
+    -- | Per-row annotation function
+    (RippleReportRow -> DeltaAnnotation) ->
+    -- | Top-level annotation
+    DeltaAnnotation ->
+    Text
+rippleReportDeltaHtml headReport removedRows rowAnnotation topAnn =
+    let summary = rrSummary headReport
+        rows = rrRows headReport
+        headers =
+            [ "Package"
+            , "Ripple Score"
+            , "Blast Radius"
+            , "Modules"
+            , "Fan-In"
+            , "Fan-Out"
+            , "Delta"
+            ]
+        headTableRows =
+            map
+                ( \row ->
+                    [ unPackageName (rrName row)
+                    , T.pack (show (unRippleScore (rrRippleScore row)))
+                    , T.pack (show (rrBlastRadius row))
+                    , T.pack (show (unModuleCount (rrModules row)))
+                    , T.pack (show (rrFanIn row))
+                    , T.pack (show (rrFanOut row))
+                    , annotationMarker (rowAnnotation row)
+                    ]
+                )
+                rows
+        removedTableRows =
+            map
+                ( \row ->
+                    [ unPackageName (rrName row)
+                    , T.pack (show (unRippleScore (rrRippleScore row)))
+                    , T.pack (show (rrBlastRadius row))
+                    , T.pack (show (unModuleCount (rrModules row)))
+                    , T.pack (show (rrFanIn row))
+                    , T.pack (show (rrFanOut row))
+                    , "REMOVED"
+                    ]
+                )
+                (sortByPkgNameRow removedRows)
+        allTableRows = headTableRows <> removedTableRows
+        body =
+            "<h1>Ripple Report</h1>\n"
+                <> "<dl>\n"
+                <> rippleDl "Total Packages" (T.pack (show (rsTotalPackages summary)))
+                <> rippleDl "Total Edges" (T.pack (show (rsTotalEdges summary)))
+                <> rippleDl "Graph Depth" (T.pack (show (rsGraphDepth summary)))
+                <> rippleDl "Total Ripple Score" (T.pack (show (unRippleScore (rsTotalRipple summary))))
+                <> "</dl>\n"
+                <> "<h2>Package Rankings</h2>\n"
+                <> rippleDeltaTable "Ripple report package rankings" headers allTableRows
+     in rippleDoc "Ripple Report" body
+            <> "<!-- delta: "
+            <> annotationMarker topAnn
+            <> " -->"
+
+-- | Build a definition list entry (inline, for ripple delta HTML).
+rippleDl :: Text -> Text -> Text
+rippleDl term value =
+    "<dt>"
+        <> escapeHtmlInline term
+        <> "</dt><dd>"
+        <> value
+        <> "</dd>\n"
+
+-- | Build an accessible table (inline, for ripple delta HTML).
+rippleDeltaTable :: Text -> [Text] -> [[Text]] -> Text
+rippleDeltaTable label headers rows =
+    "<table aria-label=\""
+        <> escapeHtmlInline label
+        <> "\">\n"
+        <> "<thead>\n<tr>\n"
+        <> T.concat (map (\h -> "<th scope=\"col\">" <> escapeHtmlInline h <> "</th>") headers)
+        <> "\n</tr>\n</thead>\n"
+        <> "<tbody>\n"
+        <> T.concat (map renderTableRow rows)
+        <> "</tbody>\n"
+        <> "</table>\n"
+  where
+    renderTableRow cells =
+        "<tr>"
+            <> T.concat (map (\c -> "<td>" <> escapeHtmlInline c <> "</td>") cells)
+            <> "</tr>\n"
+
+-- | Inline HTML escape (duplicates the Html module's escapeHtml for use in Runner).
+escapeHtmlInline :: Text -> Text
+escapeHtmlInline =
+    T.replace ">" "&gt;"
+        . T.replace "<" "&lt;"
+        . T.replace "\"" "&quot;"
+        . T.replace "&" "&amp;"
+
+-- | Left-justify text padded with spaces to at least @w@ characters.
+padRightR :: Int -> Text -> Text
+padRightR w t =
+    let len = T.length t
+     in if len >= w then t else t <> T.replicate (w - len) " "
+
+-- | Build a self-contained HTML document (inline, for ripple delta HTML).
+rippleDoc :: Text -> Text -> Text
+rippleDoc title body =
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+        <> "<meta charset=\"UTF-8\">\n"
+        <> "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        <> "<title>"
+        <> escapeHtmlInline title
+        <> "</title>\n"
+        <> "<style>\n"
+        <> "body { font-family: monospace; margin: 2em; background: #fff; color: #222; }\n"
+        <> "h1 { color: #333; }\n"
+        <> "h2 { color: #555; }\n"
+        <> "table { border-collapse: collapse; width: 100%; margin-top: 1em; }\n"
+        <> "th, td { border: 1px solid #ccc; padding: 0.4em 0.8em; text-align: left; }\n"
+        <> "th { background: #f0f0f0; }\n"
+        <> "tr:nth-child(even) { background: #fafafa; }\n"
+        <> "ul { margin: 0.5em 0; padding-left: 1.5em; }\n"
+        <> "dl { margin: 0.5em 0; }\n"
+        <> "dt { font-weight: bold; margin-top: 0.5em; }\n"
+        <> "dd { margin-left: 1.5em; }\n"
+        <> "</style>\n"
+        <> "</head>\n"
+        <> "<body>\n"
+        <> body
+        <> "\n</body>\n</html>"
 
 -- | Determine blast-radius delta annotation: CHANGED when count differs.
 blastRadiusDeltaAnnotation :: BlastRadiusResult -> BlastRadiusResult -> DeltaAnnotation
