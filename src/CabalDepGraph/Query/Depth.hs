@@ -20,26 +20,33 @@ achieves that length.
 
 DEPTH-FR-001: graph-wide longest directed path.
 DEPTH-EDGE-001: singleton graph (one package, no deps) returns depth 0 and path [pkg].
+DEPTH-EDGE-002: empty graph returns depth 0 with empty critical path.
 -}
 graphDepth :: DepGraph -> DepthResult
 graphDepth graph =
     let fwdMap = unDepGraph graph
         pkgs = Map.keys fwdMap
-        -- Seed the memo map by visiting every root; shared sub-paths are
-        -- computed only once across the entire traversal.
-        (finalMemo, allPathsRev) =
-            foldl'
-                ( \(memo, acc) pkg ->
-                    let (result, memo') = memoLongest fwdMap Set.empty memo pkg
-                     in (memo', result : acc)
-                )
-                (Map.empty, [])
-                pkgs
-        -- Reverse to restore left-to-right order matching Map.keys fwdMap,
-        -- preserving original tie-breaking semantics for maximumBy.
-        -- finalMemo is not used after this point; suppress the warning via seq.
-        best = finalMemo `seq` maximumBy (comparing snd) (reverse allPathsRev)
-     in mkDepthResult (fst best)
+     in case pkgs of
+            [] ->
+                -- DEPTH-EDGE-002: empty graph — no packages, so depth is 0 with no path.
+                -- Guards against maximumBy: empty structure on degenerate/empty graphs.
+                mkDepthResult []
+            _ ->
+                -- Seed the memo map by visiting every root; shared sub-paths are
+                -- computed only once across the entire traversal.
+                let (finalMemo, allPathsRev) =
+                        foldl'
+                            ( \(memo, acc) pkg ->
+                                let (result, memo') = memoLongest fwdMap Set.empty memo pkg
+                                 in (memo', result : acc)
+                            )
+                            (Map.empty, [])
+                            pkgs
+                    -- Reverse to restore left-to-right order matching Map.keys fwdMap,
+                    -- preserving original tie-breaking semantics for maximumBy.
+                    -- finalMemo is not used after this point; suppress the warning via seq.
+                    best = finalMemo `seq` maximumBy (comparing snd) (reverse allPathsRev)
+                 in mkDepthResult (fst best)
 
 {- | Compute the depth of the longest directed path that starts at the given
 source package, together with the critical path.

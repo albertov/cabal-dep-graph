@@ -10,6 +10,11 @@ BLAST_RADIUS-EDGE-003: Unknown package → Left (UnknownPackage …).
 DEP_WEIGHT-EDGE-002: Unknown package → Left (UnknownPackage …).
 RIPPLE_SCORE-EDGE-001: Unknown package → Left (UnknownPackage …).
 WHY_DEPENDS-EDGE-002: Unknown package → Left (UnknownPackage …).
+EVOLUTION_MODE-EDGE-003: Absence is represented exclusively by UnknownPackage;
+rendering exceptions propagate as Left (GitError …), not as spurious absence.
+EVOLUTION_MODE-SC-017: Post-removal lifecycle states are REMOVED (first absent
+commit after a present one) and ABSENT (subsequent absent commits), rendered
+as their respective state labels with no numeric value.
 -}
 module CabalDepGraph.Runner (
     -- * Result type
@@ -1068,16 +1073,23 @@ safeRunMetric ops opts rev = do
 {- | Run 'runOnGraph' and force the result text to normal form so that
 any rendering exceptions are caught.
 
-  * 'UnknownPackage' → @Right Nothing@  (package absent at this rev)
-  * Other 'Left' err → @Left err@       (propagated faithfully)
-  * Exception forcing → @Right Nothing@ (rendering failure treated as absent)
+EDGE-003 absence semantics:
+  * 'UnknownPackage' → @Right Nothing@        (package truly absent at this rev)
+  * Other 'Left' err → @Left err@             (propagated faithfully)
+  * Exception forcing → @Left (GitError …)@   (rendering failure is an error, not absence)
   * Success → @Right (Just txt)@
+
+The distinction between @Right Nothing@ (genuine absence) and @Left err@
+(failure) is load-bearing: @Right Nothing@ feeds 'annotateEvolutionStates'
+as an absent point, contributing ABSENT/REMOVED lifecycle states.  A
+rendering exception must not silently masquerade as absence.
 -}
 forceMetric :: CliOptions -> DepGraph -> IO (Either AppError (Maybe Text))
 forceMetric opts graph =
     case runOnGraph opts graph of
         Left (UnknownPackage _pn _suggestions) ->
-            -- Package does not exist at this revision — treat as absent.
+            -- Package does not exist at this revision — true absence.
+            -- EDGE-003: only UnknownPackage is genuine absence; other errors propagate.
             pure (Right Nothing)
         Left err ->
             -- Any other error is propagated faithfully.
@@ -1085,11 +1097,11 @@ forceMetric opts graph =
         Right rr -> do
             res <- try (evaluate (T.length (rrOutput rr)) >> pure (rrOutput rr))
             pure $ case (res :: Either SomeException Text) of
-                Left _ex ->
-                    -- Rendering exception (e.g. metric on degenerate/empty graph).
-                    -- Treat as absent rather than a hard error so the series can
-                    -- continue and other commits are not lost.
-                    Right Nothing
+                Left ex ->
+                    -- EDGE-003: a rendering exception is a real failure, not absence.
+                    -- Return Left so the evolution series fails fast rather than
+                    -- silently encoding a spurious ABSENT/REMOVED lifecycle state.
+                    Left (GitError ("forceMetric: rendering exception: " <> T.pack (show ex)))
                 Right txt -> Right (Just txt)
 
 {- | Annotate a raw 'Maybe Text' evolution series with lifecycle states.
