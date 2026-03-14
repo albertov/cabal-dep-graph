@@ -2232,6 +2232,75 @@ spec = describe "CabalDepGraph scaffold" $ do
                         ann `shouldBe` WhyPathUnchanged
 
     -- -----------------------------------------------------------------------
+    -- WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: REMOVED-state annotation
+    -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: annotateWhyDependsDeltaPaths REMOVED" $ do
+        let mkPN = mkPackageName
+            baseOnlyPath = map mkPN ["app", "api-server", "core"]
+            headOnlyPath = map mkPN ["app", "api-server", "logging"]
+
+            -- base has: app -> api-server -> core  (removed in head)
+            -- head has: app -> api-server -> logging  (new, different path)
+            baseResultRemoved =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "core")
+                    [baseOnlyPath]
+                    False
+                    0
+            headResultRemoved =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "logging")
+                    [headOnlyPath]
+                    False
+                    0
+
+            annotatedRemoved = annotateWhyDependsDeltaPaths baseResultRemoved headResultRemoved
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The path "app -> api-server -> core" appears ONLY in base (not in head),
+        -- so annotateWhyDependsDeltaPaths SHALL include it annotated WhyPathRemoved.
+        -- STUB: iterates only over head paths → base-only path absent → expectationFailure.
+        it "WHY_DEPENDS-SC-005: base-only path 'app->api-server->core' is annotated WhyPathRemoved" $
+            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- | WHY_DEPENDS-SC-005: "path exists only in base → annotate WhyPathRemoved" | spec
+            let matchingAnnot =
+                    [ wdpAnnotation p
+                    | p <- annotatedRemoved
+                    , NonEmpty.toList (wdpNodes p) == baseOnlyPath
+                    ]
+             in case matchingAnnot of
+                    [] ->
+                        expectationFailure $
+                            "base-only path "
+                                <> show (map unPackageName baseOnlyPath)
+                                <> " not found in annotated result; stub omits base-only paths"
+                    (ann : _) ->
+                        ann `shouldBe` WhyPathRemoved
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The head-only path "app -> api-server -> logging" must still be WhyPathNew.
+        -- Validates the dual-side scenario (removed + new coexist).
+        -- STUB: returns WhyPathUnchanged for head paths → annotation ≠ WhyPathNew → fails.
+        it "WHY_DEPENDS-SC-005: head-only path 'app->api-server->logging' is WhyPathNew in REMOVED scenario" $
+            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- | WHY_DEPENDS-SC-005: "path exists only in head → annotate WhyPathNew" | spec
+            let matchingAnnot =
+                    [ wdpAnnotation p
+                    | p <- annotatedRemoved
+                    , NonEmpty.toList (wdpNodes p) == headOnlyPath
+                    ]
+             in case matchingAnnot of
+                    [] ->
+                        expectationFailure $
+                            "head-only path "
+                                <> show (map unPackageName headOnlyPath)
+                                <> " not found in annotated result"
+                    (ann : _) ->
+                        ann `shouldBe` WhyPathNew
+
+    -- -----------------------------------------------------------------------
     -- WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: JSON delta adapter
     -- -----------------------------------------------------------------------
     describe "WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: renderWhyDependsDeltaResult" $ do
@@ -2295,6 +2364,64 @@ spec = describe "CabalDepGraph scaffold" $ do
                             "head-only path not found with annotation in annotatedPaths JSON"
                     (ann : _) ->
                         ann `shouldBe` "NEW"
+
+    -- -----------------------------------------------------------------------
+    -- WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: JSON REMOVED-state
+    -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: renderWhyDependsDeltaResult REMOVED" $ do
+        let mkPN = mkPackageName
+            baseOnlyJsonPath = map mkPN ["app", "auth", "crypto"]
+            headOnlyJsonPath = map mkPN ["app", "auth", "tls"]
+
+            -- base has: app -> auth -> crypto  (removed in head)
+            -- head has: app -> auth -> tls     (new in head)
+            baseJsonResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "crypto")
+                    [baseOnlyJsonPath]
+                    False
+                    0
+            headJsonResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "tls")
+                    [headOnlyJsonPath]
+                    False
+                    0
+            deltaJsonResult = Delta{deltaBase = baseJsonResult, deltaHead = headJsonResult}
+            renderedRemoved = renderWhyDependsDeltaResult deltaJsonResult
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The base-only path (app -> auth -> crypto) MUST appear in annotatedPaths
+        -- with annotation "REMOVED".
+        -- STUB: iterates only over head paths → base-only path absent →
+        --   matchAnnotation = [] → expectationFailure.
+        it "WHY_DEPENDS-SC-005 JSON: base-only path 'app->auth->crypto' has annotation \"REMOVED\"" $
+            -- | WHY_DEPENDS-FR-003: "base-only path SHALL be annotated REMOVED" | spec
+            -- | WHY_DEPENDS-SC-005: "path only in base → REMOVED" | spec
+            let basePathTexts = map unPackageName baseOnlyJsonPath
+                annotatedPathsR = case renderedRemoved of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "annotatedPaths" obj of
+                            Just (Aeson.Array arr) -> arr
+                            _ -> mempty
+                    _ -> mempty
+                matchAnnotationR =
+                    [ ann
+                    | Aeson.Object entry <- foldr (:) [] annotatedPathsR
+                    , Just (Aeson.Array pathArr) <- [KeyMap.lookup "path" entry]
+                    , map Aeson.String basePathTexts == foldr (:) [] pathArr
+                    , Just (Aeson.String ann) <- [KeyMap.lookup "annotation" entry]
+                    ]
+             in case matchAnnotationR of
+                    [] ->
+                        expectationFailure $
+                            "base-only path "
+                                <> show basePathTexts
+                                <> " not found in annotatedPaths JSON; stub omits base-only paths"
+                    (ann : _) ->
+                        ann `shouldBe` "REMOVED"
 
 
     -- \| DEPTH-FR-001 / DEPTH-FR-002 / DEPTH-SC-001 / DEPTH-SC-002 / DEPTH-EDGE-001
