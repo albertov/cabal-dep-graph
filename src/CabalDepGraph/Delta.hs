@@ -11,7 +11,7 @@ module CabalDepGraph.Delta (
 
 import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph, unDepGraph)
-import CabalDepGraph.Types (AppError (..), Delta (..), DeltaAnnotation (..), DeltaRange (..), PackageName, Rev)
+import CabalDepGraph.Types (AppError (..), Delta (..), DeltaAnnotation (..), DeltaRange (..), PackageName, Rev, mkRev)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -123,10 +123,17 @@ DELTA_MODE-SC-005 / DELTA_MODE-SC-006
 DELTA_MODE-FR-006: Resolves the delta range to concrete git revisions
 -}
 resolveDeltaRange ::
-    (Show e) =>
     GitOps (Either e) ->
     DeltaRange ->
     Either AppError (Rev, Rev)
--- NOTE: Show e will be used in the GREEN implementation to surface git errors.
-resolveDeltaRange _ops _range =
-    Left (GitError "resolveDeltaRange: not implemented")
+resolveDeltaRange ops DefaultDelta =
+    case mergeBase ops (mkRev "main") (mkRev "HEAD") of
+        Right base -> Right (base, mkRev "HEAD")
+        Left _ ->
+            case mergeBase ops (mkRev "master") (mkRev "HEAD") of
+                Right base -> Right (base, mkRev "HEAD")
+                Left _ -> Left NoBaseBranch
+resolveDeltaRange _ops (ExplicitBase rev) =
+    Right (rev, mkRev "HEAD")
+resolveDeltaRange _ops (ExplicitRange base hd) =
+    Right (base, hd)
