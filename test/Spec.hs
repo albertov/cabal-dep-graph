@@ -6991,6 +6991,209 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Right rr ->
                             rrOutput rr `shouldSatisfy` T.isInfixOf "UNCHANGED"
 
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.5.3: REMOVED semantics — adversarial gap coverage
+        -- -----------------------------------------------------------------------
+
+        -- | DELTA_MODE-FR-005 / SC-008: CmdHubScore Nothing includes REMOVED
+        -- marker for a package present in base but absent in head.
+        --
+        -- Current implementation: annotateHub iterates only over headResults,
+        -- so base-only packages are never emitted as REMOVED entries.
+        -- This test FAILS against the current stub.
+        it "DELTA_MODE-FR-005/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes REMOVED for base-only package" $ do
+            -- | DELTA_MODE-FR-005: "hub-score-all SHALL emit REMOVED for packages absent in head" | spec
+            -- | DELTA_MODE-SC-008: "a package present in base but absent in head = Removed" | spec
+            -- Base graph: hs-removed-lib (present).
+            -- Head graph: hs-removed-lib has been removed; only hs-survivor remains.
+            -- Delta output must contain "REMOVED" annotation for hs-removed-lib.
+            -- Current impl never emits REMOVED for base-only entries → FAILS.
+            let pkgHsRemoved =
+                    mkPackageInfo
+                        (mkPackageName "hs-removed-lib")
+                        "hs-removed-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 6)
+                pkgHsSurvivor =
+                    mkPackageInfo
+                        (mkPackageName "hs-survivor")
+                        "hs-survivor.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                hsAllRemovedOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore Nothing
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgHsRemoved, pkgHsSurvivor], buildGraph [pkgHsSurvivor]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta hsAllRemovedOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-008: output MUST contain "REMOVED" for hs-removed-lib.
+                            -- Current stub only iterates head packages → never emits REMOVED → FAILS.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
+        -- | DELTA_MODE-FR-005 / SC-008: CmdHubScore (Just pkg) returns Right RunResult
+        -- with "REMOVED" marker when pkg is present in base but absent in head.
+        --
+        -- Current implementation: calls hubScore headGraph pkg first, which returns
+        -- Left UnknownPackage → propagated as Left → FAILS (expected Right).
+        it "DELTA_MODE-FR-005/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score single-pkg returns Right with REMOVED when pkg absent from head" $ do
+            -- | DELTA_MODE-FR-005: "single hub-score SHALL return REMOVED when pkg absent from head" | spec
+            -- | DELTA_MODE-SC-008: "pkg in base but not in head = Removed" | spec
+            -- Base: hs-ghost-pkg present. Head: hs-ghost-pkg removed.
+            -- Expected: Right RunResult where rrOutput contains "REMOVED".
+            -- Current: Left UnknownPackage (pkg not in head graph) → FAILS.
+            let pkgHsGhost =
+                    mkPackageInfo
+                        (mkPackageName "hs-ghost-pkg")
+                        "hs-ghost-pkg.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgHsAnchor =
+                    mkPackageInfo
+                        (mkPackageName "hs-anchor")
+                        "hs-anchor.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                hsGhostRemovedOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore (Just (mkPackageName "hs-ghost-pkg"))
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgHsGhost, pkgHsAnchor], buildGraph [pkgHsAnchor]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta hsGhostRemovedOpts baseGraph headGraph of
+                        Left err ->
+                            -- Current impl propagates Left UnknownPackage → FAILS here.
+                            expectationFailure $ "expected Right with REMOVED but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-008: output MUST contain "REMOVED".
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
+        -- | DELTA_MODE-FR-005 / SC-008: CmdRippleScore returns Right RunResult
+        -- with "REMOVED" marker when pkg is present in base but absent in head.
+        --
+        -- Current implementation: calls rippleScore headGraph pkg first, which returns
+        -- Left UnknownPackage → propagated as Left → FAILS (expected Right).
+        it "DELTA_MODE-FR-005/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-score returns Right with REMOVED when pkg absent from head" $ do
+            -- | DELTA_MODE-FR-005: "ripple-score SHALL return REMOVED when pkg absent from head" | spec
+            -- | DELTA_MODE-SC-008: "pkg in base but not in head = Removed" | spec
+            -- Base: rs-vanished-lib present with a consumer. Head: rs-vanished-lib removed.
+            -- Expected: Right RunResult where rrOutput contains "REMOVED".
+            -- Current: Left UnknownPackage → FAILS.
+            let pkgRsVanished =
+                    mkPackageInfo
+                        (mkPackageName "rs-vanished-lib")
+                        "rs-vanished-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 7)
+                pkgRsConsumerBase2 =
+                    mkPackageInfo
+                        (mkPackageName "rs-consumer2")
+                        "rs-consumer2.cabal"
+                        (Set.fromList [mkPackageName "rs-vanished-lib"])
+                        (mkModuleCount 2)
+                pkgRsConsumerHead2 =
+                    mkPackageInfo
+                        (mkPackageName "rs-consumer2")
+                        "rs-consumer2.cabal"
+                        Set.empty
+                        (mkModuleCount 2)
+                rsVanishedRemovedOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleScore (mkPackageName "rs-vanished-lib")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case ( buildGraph [pkgRsVanished, pkgRsConsumerBase2]
+                 , buildGraph [pkgRsConsumerHead2]
+                 ) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rsVanishedRemovedOpts baseGraph headGraph of
+                        Left err ->
+                            -- Current impl propagates Left UnknownPackage → FAILS here.
+                            expectationFailure $ "expected Right with REMOVED but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-008: output MUST contain "REMOVED".
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
+        -- | DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta JSON
+        -- includes per-item (per-row) NEW/REMOVED annotations tied to individual
+        -- package rows, not only a single top-level status field.
+        --
+        -- Current implementation: annotates the whole report with one status (CHANGED/
+        -- UNCHANGED) at the top level, with no row-level markers.  This test asserts
+        -- that individual package rows carry explicit delta annotations.
+        -- This test FAILS against the current stub.
+        it "DELTA_MODE-FR-005/SC-007+SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report JSON includes per-item NEW and REMOVED row annotations" $ do
+            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
+            -- | DELTA_MODE-SC-007: "a head-only row = NEW" | spec
+            -- | DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
+            --
+            -- Base graph: rr-old-lib + rr-shared-lib (rr-old-lib will be removed).
+            -- Head graph: rr-new-lib + rr-shared-lib (rr-new-lib is brand new).
+            -- Expected output contains both "NEW" (for rr-new-lib row) and
+            -- "REMOVED" (for rr-old-lib row) within individual row objects.
+            -- Current stub has only a top-level "status" field → FAILS both assertions.
+            let pkgRrOldLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-old-lib")
+                        "rr-old-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgRrSharedLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-shared-lib")
+                        "rr-shared-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgRrNewLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-new-lib")
+                        "rr-new-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                rrPerItemOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case ( buildGraph [pkgRrOldLib, pkgRrSharedLib]
+                 , buildGraph [pkgRrNewLib, pkgRrSharedLib]
+                 ) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rrPerItemOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr -> do
+                            -- DELTA_MODE-SC-007: rr-new-lib is head-only → must appear as NEW in a row.
+                            -- DELTA_MODE-SC-008: rr-old-lib is base-only → must appear as REMOVED in a row.
+                            -- Current stub has only a top-level "status" field → FAILS both assertions.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
         -- Note on resolveDeltaRangeIO (DELTA_MODE-FR-001 / SC-005 / SC-006):
         -- The IO variant in app/Main.hs (resolveDeltaRangeIO) mirrors the pure
         -- resolveDeltaRange in CabalDepGraph.Delta exactly, lifted to IO.
