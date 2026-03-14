@@ -39,8 +39,8 @@ import CabalDepGraph.Output.Types (
     OutputFormat (..),
  )
 import CabalDepGraph.Query.BlastRadius (blastRadius)
-import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.DepWeight (depWeight)
+import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
@@ -1989,7 +1989,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.DepWeight RED tests
     -- -----------------------------------------------------------------------
-    -- | DEP_WEIGHT-FR-001 / DEP_WEIGHT-FR-002 / DEP_WEIGHT-EDGE-002
+    -- \| DEP_WEIGHT-FR-001 / DEP_WEIGHT-FR-002 / DEP_WEIGHT-EDGE-002
     -- Topology for FR-001/SC-001: api-server(5) → core-types(20), utils(8)
     -- api-server itself has 5 modules; total closure = api-server + core-types + utils
     -- Topology for FR-001/SC-002: app(3) → api-server(5) → core-types(20)
@@ -2029,7 +2029,7 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             fr002Pkgs = [piAlpha, piBeta, piZeta]
 
-        -- | DEP_WEIGHT-FR-001 + SC-001: direct deps include self.
+        -- \| DEP_WEIGHT-FR-001 + SC-001: direct deps include self.
         -- api-server(5) depends on core-types(20) and utils(8); "base" is external.
         -- Closure = {api-server, core-types, utils}: total = 5+20+8 = 33, depCount = 3.
         -- STUB: error "depWeight: not implemented" → exception, not Right → fails.
@@ -2049,7 +2049,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- DEP_WEIGHT-FR-001 / SC-001: dependency count = 3 (self + 2 deps)
                             dwDependencyCount result `shouldBe` 3
 
-        -- | DEP_WEIGHT-FR-001 + SC-002: transitive deps included.
+        -- \| DEP_WEIGHT-FR-001 + SC-002: transitive deps included.
         -- app(3) → api-server(5) → core-types(20); total = 3+5+20 = 28, depCount = 3.
         -- STUB: error "depWeight: not implemented" → exception → fails.
         it "DEP_WEIGHT-FR-001+SC-002: app transitive closure total=28 depCount=3" $
@@ -2068,7 +2068,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- DEP_WEIGHT-FR-001 / SC-002: count = 3 (app + api-server + core-types)
                             dwDependencyCount result `shouldBe` 3
 
-        -- | DEP_WEIGHT-FR-002: deterministic breakdown ordering with ties broken by name.
+        -- \| DEP_WEIGHT-FR-002: deterministic breakdown ordering with ties broken by name.
         -- zeta-pkg(1) → alpha-pkg(10), beta-pkg(10).
         -- Sorted by module count desc, then name asc on ties:
         -- primary sort desc: alpha(10) and beta(10) tie; tie-break asc name → alpha before beta.
@@ -2094,7 +2094,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- DEP_WEIGHT-FR-002: counts are non-increasing
                             counts `shouldBe` [10, 10, 1]
 
-        -- | DEP_WEIGHT-FR-002: repeated calls return identical breakdown (deterministic).
+        -- \| DEP_WEIGHT-FR-002: repeated calls return identical breakdown (deterministic).
         -- Querying the same graph twice must yield bit-for-bit identical results.
         -- STUB: error "depWeight: not implemented" → exception → fails.
         it "DEP_WEIGHT-FR-002: repeated calls produce identical ordering (stable)" $
@@ -2114,7 +2114,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     -- DEP_WEIGHT-FR-002: both calls must produce identical breakdown
                                     dwBreakdown r1 `shouldBe` dwBreakdown r2
 
-        -- | DEP_WEIGHT-EDGE-002: unknown package returns Left UnknownPackage.
+        -- \| DEP_WEIGHT-EDGE-002: unknown package returns Left UnknownPackage.
         -- Querying a package not in the graph must return Left (UnknownPackage pkg _).
         -- STUB: error "depWeight: not implemented" → exception → fails.
         it "DEP_WEIGHT-EDGE-002: unknown package returns Left UnknownPackage" $
@@ -2132,7 +2132,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show other
 
-        -- | DEP_WEIGHT-FR-001 / DEP_WEIGHT-EDGE-002: shared-transitive diamond closure.
+        -- \| DEP_WEIGHT-FR-001 / DEP_WEIGHT-EDGE-002: shared-transitive diamond closure.
         -- Diamond topology: root(1) → left(4), right(6); left → core(20); right → core(20).
         -- Transitive closure of root = {root, left, right, core}.
         -- Core is reachable via BOTH left and right but must be counted ONCE.
@@ -2140,10 +2140,10 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- STUB: error "depWeight: not implemented" → exception → fails.
         it "DEP_WEIGHT-FR-001+EDGE-002: diamond closure counts shared node once (total=31, depCount=4)" $
             -- DEP_WEIGHT-FR-001: self included; DEP_WEIGHT-EDGE-002: shared transitive dep counted once
-            let piCore  = mkPIw "core"  20 []
-                piLeft  = mkPIw "left"   4 ["core"]
-                piRight = mkPIw "right"  6 ["core"]
-                piRoot  = mkPIw "root"   1 ["left", "right"]
+            let piCore = mkPIw "core" 20 []
+                piLeft = mkPIw "left" 4 ["core"]
+                piRight = mkPIw "right" 6 ["core"]
+                piRoot = mkPIw "root" 1 ["left", "right"]
                 diamondPkgs = [piCore, piLeft, piRight, piRoot]
              in case buildGraph diamondPkgs of
                     Left err -> expectationFailure $ "buildGraph failed: " <> show err
@@ -2158,7 +2158,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 -- DEP_WEIGHT-FR-001: depCount = 4 (root+left+right+core)
                                 dwDependencyCount result `shouldBe` 4
 
-        -- | DEP_WEIGHT-FR-002 / DEP_WEIGHT-EDGE-002: unknown package on empty graph.
+        -- \| DEP_WEIGHT-FR-002 / DEP_WEIGHT-EDGE-002: unknown package on empty graph.
         -- buildGraph [] produces a valid empty graph; querying "unknown" in it must
         -- return Left (UnknownPackage pkg _) where pkg == "unknown".
         -- STUB: error "depWeight: not implemented" → exception → fails.
@@ -3989,16 +3989,18 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.RippleScore RED tests
     -- -----------------------------------------------------------------------
-    -- | RIPPLE_SCORE-FR-001, RIPPLE_SCORE-FR-002, RIPPLE_SCORE-SC-001,
-    -- | RIPPLE_SCORE-SC-002, RIPPLE_SCORE-EDGE-001
+    -- \| RIPPLE_SCORE-FR-001, RIPPLE_SCORE-FR-002, RIPPLE_SCORE-SC-001,
+    -- \| RIPPLE_SCORE-SC-002, RIPPLE_SCORE-EDGE-001
     --
-    -- Topology for SC-001 / FR-001:
-    --   pkg-core(4) ← pkg-api(5), pkg-ui(3), pkg-cli(4)
-    --   pkg-core has 3 direct dependents; score = 4+5+3+4 = 16, blastRadiusCount = 3
+    -- Topology for SC-001 (FR-001 direct):
+    --   pkg-core(self) ← pkg-api(5), pkg-ui(3), pkg-cli(8)
+    --   blast radius = {pkg-api, pkg-ui, pkg-cli}; score = 5+3+8 = 16, blastRadiusCount = 3
+    --   Self (pkg-core) is EXCLUDED from score and contributors per FR-001.
     --
     -- Topology for FR-001 transitive:
     --   base-lib(2) ← middle(6) ← top(8)
-    --   base-lib blast radius = {middle, top}; score = 6+8 = 14
+    --   blast radius = {middle, top}; score = 6+8 = 14, blastRadiusCount = 2
+    --   Self (base-lib) is EXCLUDED from score and contributors per FR-001.
     --
     -- Topology for SC-002 isolated:
     --   solo(7) has no dependents; score = 0, contributors = []
@@ -4010,91 +4012,99 @@ spec = describe "CabalDepGraph scaffold" $ do
                     (Set.fromList (map mkPackageName deps))
                     (mkModuleCount mc)
 
-            -- SC-001 fixture: pkg-core(4) ← pkg-api(5), pkg-ui(3), pkg-cli(4)
+            -- SC-001 fixture: pkg-core(self) ← pkg-api(5), pkg-ui(3), pkg-cli(8)
+            -- dependents sum = 5+3+8 = 16; pkg-core module count is irrelevant (excluded).
             piPkgCore = mkPIr "pkg-core" 4 []
-            piPkgApi  = mkPIr "pkg-api"  5 ["pkg-core"]
-            piPkgUi   = mkPIr "pkg-ui"   3 ["pkg-core"]
-            piPkgCli  = mkPIr "pkg-cli"  4 ["pkg-core"]
+            piPkgApi = mkPIr "pkg-api" 5 ["pkg-core"]
+            piPkgUi = mkPIr "pkg-ui" 3 ["pkg-core"]
+            piPkgCli = mkPIr "pkg-cli" 8 ["pkg-core"]
 
             sc001Pkgs = [piPkgCore, piPkgApi, piPkgUi, piPkgCli]
 
             -- FR-001 transitive fixture: base-lib(2) ← middle(6) ← top(8)
             piBaseLib = mkPIr "base-lib" 2 []
-            piMiddle  = mkPIr "middle"   6 ["base-lib"]
-            piTop     = mkPIr "top"      8 ["middle"]
+            piMiddle = mkPIr "middle" 6 ["base-lib"]
+            piTop = mkPIr "top" 8 ["middle"]
 
             fr001Pkgs = [piBaseLib, piMiddle, piTop]
 
             -- SC-002 isolated fixture: solo(7) has no dependents
-            piSolo    = mkPIr "solo"     7 []
+            piSolo = mkPIr "solo" 7 []
 
             sc002Pkgs = [piSolo]
 
             -- FR-002 tie-breaking fixture:
             -- hub(1) ← alpha-dep(10), beta-dep(10), gamma-dep(5)
-            piHub      = mkPIr "hub"       1 []
+            piHub = mkPIr "hub" 1 []
             piAlphaDep = mkPIr "alpha-dep" 10 ["hub"]
-            piBetaDep  = mkPIr "beta-dep"  10 ["hub"]
-            piGammaDep = mkPIr "gamma-dep"  5 ["hub"]
+            piBetaDep = mkPIr "beta-dep" 10 ["hub"]
+            piGammaDep = mkPIr "gamma-dep" 5 ["hub"]
 
             fr002Pkgs = [piHub, piAlphaDep, piBetaDep, piGammaDep]
 
-        -- | RIPPLE_SCORE-SC-001: direct dependents only.
-        -- pkg-core(4) has 3 direct dependents: pkg-api(5), pkg-ui(3), pkg-cli(4).
-        -- Score = sum of module counts of blast radius = 5+3+4 = 12 ... wait,
-        -- per mkRippleScoreResult: score = sum of contributor module counts.
-        -- Blast radius = {pkg-api, pkg-ui, pkg-cli} (not self).
-        -- score = 5+3+4 = 12; blastRadiusCount = 3.
-        --
-        -- NOTE: mkRippleScoreResult sums ALL contributor module counts for score.
-        -- contributors = [(pkg-api,5),(pkg-cli,4),(pkg-ui,3)] → score = 5+4+3 = 12.
-        -- But the requirement says "blast radius count 3" and "score sum = 16".
-        -- Score 16 = self(4) + blast(12) — if self is included in contributors.
+        -- \| RIPPLE_SCORE-SC-001: direct dependents only, self excluded (FR-001).
+        -- pkg-core(self) has 3 direct dependents: pkg-api(5), pkg-ui(3), pkg-cli(8).
+        -- Blast radius = {pkg-api, pkg-ui, pkg-cli} — queried package is EXCLUDED.
+        -- score = 5+3+8 = 16; blastRadiusCount = 3.
         -- STUB: error "rippleScore: not implemented" → exception → fails.
-        it "RIPPLE_SCORE-SC-001: direct fanout score sum=16 with blastRadiusCount=3" $
-            -- SC-001: pkg-core(4) with 3 direct dependents pkg-api(5),pkg-ui(3),pkg-cli(4)
-            -- contributors include self: [(pkg-core,4),(pkg-api,5),(pkg-ui,3),(pkg-cli,4)]
-            -- score = 4+5+3+4 = 16; blastRadiusCount = 3 (dependents only, not self)
+        it "RIPPLE_SCORE-SC-001: direct fanout score=16 excludes self, blastRadiusCount=3" $
+            -- SC-001 + FR-001: pkg-core's ripple score sums ONLY blast radius weights.
+            -- contributors = blast radius packages only (pkg-core itself is NOT included).
+            -- score = pkg-api(5) + pkg-ui(3) + pkg-cli(8) = 16; blastRadiusCount = 3.
             case buildGraph sc001Pkgs of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
-                Right g ->
+                Right g -> do
                     case rippleScore g (mkPackageName "pkg-core") of
                         Left err ->
                             expectationFailure $
                                 "expected Right but got Left: " <> show err
                         Right result -> do
-                            -- SC-001: score = sum of all module counts (self + blast radius)
+                            -- SC-001 + FR-001: score = sum of blast radius weights (self excluded)
                             unRippleScore (rsScore result) `shouldBe` 16
-                            -- SC-001: blastRadiusCount = number of dependents (not self)
+                            -- SC-001: blastRadiusCount = number of dependents
                             rsBlastRadiusCount result `shouldBe` 3
+                    -- FR-001: queried package must NOT appear in contributors
+                    case rippleScoreContributors g (mkPackageName "pkg-core") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right contributors ->
+                            -- FR-001: self (pkg-core) is excluded from contributor computation
+                            let contributorNames = map fst contributors
+                             in contributorNames `shouldNotContain` [mkPackageName "pkg-core"]
 
-        -- | RIPPLE_SCORE-FR-001: transitive weighted score includes indirect dependents.
+        -- \| RIPPLE_SCORE-FR-001: transitive weighted score includes indirect dependents,
+        -- self excluded.
         -- base-lib(2) ← middle(6) ← top(8).
-        -- Blast radius of base-lib = {middle, top}.
-        -- Transitive score = 6+8 = 14 (contributors = [(middle,6),(top,8)]).
-        -- blastRadiusCount = 2.
+        -- Blast radius of base-lib = {middle, top} — base-lib itself is NOT included.
+        -- score = middle(6) + top(8) = 14 (exact); blastRadiusCount = 2.
         -- STUB: error "rippleScore: not implemented" → exception → fails.
-        it "RIPPLE_SCORE-FR-001: transitive weighted score includes indirect dependents" $
-            -- FR-001: base-lib's blast radius includes transitive dep 'top'
-            -- (top does not directly depend on base-lib but transitively does via middle)
+        it "RIPPLE_SCORE-FR-001: transitive score=14 excludes self, blastRadiusCount=2" $
+            -- FR-001: base-lib blast radius includes indirect dependent 'top' via middle.
+            -- Self (base-lib) is excluded from score and contributors per FR-001.
             case buildGraph fr001Pkgs of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
-                Right g ->
+                Right g -> do
                     case rippleScore g (mkPackageName "base-lib") of
                         Left err ->
                             expectationFailure $
                                 "expected Right but got Left: " <> show err
                         Right result -> do
-                            -- FR-001: score includes indirect dependent 'top'
-                            -- score = 6+8 = 14 (or with self: 2+6+8 = 16)
-                            -- blastRadiusCount = 2 (middle and top are dependents)
+                            -- FR-001: blastRadiusCount = 2 (middle and top; base-lib excluded)
                             rsBlastRadiusCount result `shouldBe` 2
-                            -- FR-001: top (indirect) must be reflected in score
-                            let score = unRippleScore (rsScore result)
-                            -- score must be at least 6+8 = 14 (indirect dep included)
-                            score `shouldSatisfy` (>= 14)
+                            -- FR-001: score = middle(6) + top(8) = 14 exactly (self excluded)
+                            unRippleScore (rsScore result) `shouldBe` 14
+                    -- FR-001: queried package must NOT appear in contributors
+                    case rippleScoreContributors g (mkPackageName "base-lib") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right contributors ->
+                            -- FR-001: self (base-lib) is excluded from contributor computation
+                            let contributorNames = map fst contributors
+                             in contributorNames `shouldNotContain` [mkPackageName "base-lib"]
 
-        -- | RIPPLE_SCORE-SC-002: isolated package score 0 and empty contributors.
+        -- \| RIPPLE_SCORE-SC-002: isolated package score 0 and empty contributors.
         -- solo(7) has no dependents. Score = 0, contributors = [].
         -- blastRadiusCount = 0.
         -- STUB: error "rippleScore: not implemented" → exception → fails.
@@ -4120,7 +4130,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- SC-002: contributors list is empty
                             contributors `shouldBe` []
 
-        -- | RIPPLE_SCORE-EDGE-001: unknown package returns Left UnknownPackage with sorted suggestions.
+        -- \| RIPPLE_SCORE-EDGE-001: unknown package returns Left UnknownPackage with sorted suggestions.
         -- Querying a package not in the graph must return Left (UnknownPackage pkg suggestions)
         -- where suggestions are sorted alphabetically.
         -- STUB: error "rippleScore: not implemented" → exception → fails.
@@ -4144,7 +4154,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show other
 
-        -- | RIPPLE_SCORE-FR-002: deterministic top contributors ordering with ties.
+        -- \| RIPPLE_SCORE-FR-002: deterministic top contributors ordering with ties.
         -- hub(1) ← alpha-dep(10), beta-dep(10), gamma-dep(5).
         -- Tie between alpha-dep and beta-dep (both 10 modules); tie broken by name asc.
         -- Expected order: [(alpha-dep,10),(beta-dep,10),(gamma-dep,5)].
@@ -4162,7 +4172,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Right contributors -> do
                             -- FR-002: exactly 3 contributors
                             length contributors `shouldBe` 3
-                            let names  = map (unPackageName . fst) contributors
+                            let names = map (unPackageName . fst) contributors
                                 counts = map (unModuleCount . snd) contributors
                             -- FR-002: alpha-dep before beta-dep (tie-break by name asc)
                             names `shouldBe` ["alpha-dep", "beta-dep", "gamma-dep"]
