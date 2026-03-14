@@ -2183,9 +2183,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                                             -- The set of commit values must equal both fixture SHAs exactly
                                             Set.fromList (foldr (:) [] commitVals) `shouldBe` Set.fromList [sha1JsonT, sha2JsonT]
                                             -- date must be a String in every element
-                                            forM_ arr $ \elem' ->
-                                                case elem' of
-                                                    Aeson.Object elemObj ->
+                                            let checkDateField (Aeson.Object elemObj) =
                                                         case KeyMap.lookup "date" elemObj of
                                                             Just (Aeson.String _) -> pure ()
                                                             Just other ->
@@ -2193,7 +2191,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                                                                     "expected String for 'date' but got: " <> show other
                                                             Nothing ->
                                                                 expectationFailure "timeSeries element missing 'date' key"
-                                                    _ -> pure () -- already caught above
+                                                checkDateField _ = pure () -- already caught above
+                                            forM_ arr checkDateField
                                             -- Assert at least one metric key (not "commit" or "date")
                                             -- carries a Number value.
                                             forM_ arr $ \elem' ->
