@@ -10,7 +10,11 @@ module CabalDepGraph.Git (
     -- * Production implementation
     mkGitOps,
 
+    -- * Directory-scoped production implementation
+    mkGitOpsInDir,
+
     -- * Injectable-runner implementation (for testing)
+
     -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via controlled boundary.
     mkGitOpsWithRunner,
 ) where
@@ -25,6 +29,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Time.Clock (UTCTime)
 import Data.Time.Format (defaultTimeLocale, parseTimeM)
 import Shelly (run, shelly, silently)
+import System.Directory (withCurrentDirectory)
 import Prelude hiding (readFile)
 
 ------------------------------------------------------------------------
@@ -61,6 +66,19 @@ GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
 mkGitOps :: GitOps IO
 mkGitOps = mkGitOpsWithRunner gitRun
 
+{- | Construct a production 'GitOps IO' that runs all git commands inside
+the given directory.
+
+This is the same as 'mkGitOps' but wraps each command in
+'System.Directory.withCurrentDirectory', enabling callers (such as
+acceptance tests) to target a specific git repository without changing
+the process working directory globally.
+
+cabal-graph-9mb.4.5
+-}
+mkGitOpsInDir :: FilePath -> GitOps IO
+mkGitOpsInDir dir = mkGitOpsWithRunner (gitRunInDir dir)
+
 {- | Construct a 'GitOps IO' using a caller-supplied runner for git commands.
 
 The runner receives the list of arguments (without the leading @\"git\"@) and
@@ -86,6 +104,16 @@ GRAPH_CONSTRUCTION-NFR-001: shelly proc boundary.
 -}
 gitRun :: [Text] -> IO Text
 gitRun args = shelly . silently $ run "git" args
+
+{- | Run a git command via Shelly inside a specific directory.
+
+Wraps 'gitRun' with 'System.Directory.withCurrentDirectory' so that
+git operates on the given repository rather than the process CWD.
+
+cabal-graph-9mb.4.5
+-}
+gitRunInDir :: FilePath -> [Text] -> IO Text
+gitRunInDir dir args = withCurrentDirectory dir (gitRun args)
 
 {- | GRAPH_CONSTRUCTION-FR-001 + GRAPH_CONSTRUCTION-NFR-001
 

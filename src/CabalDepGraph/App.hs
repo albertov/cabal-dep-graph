@@ -1,24 +1,161 @@
--- | Library-callable entrypoint for the cabal-dep-graph pipeline.
---
--- Provides 'runCliOptions' as a pure-IO dispatch surface that acceptance
--- tests can invoke without shelling out to the binary.
---
--- cabal-graph-9mb.4.5 entrypoint scaffold.
+{- | Library-callable entrypoint for the cabal-dep-graph pipeline.
+
+Provides 'runCliOptions' as a pure-IO dispatch surface that acceptance
+tests can invoke without shelling out to the binary.
+
+cabal-graph-9mb.4.5 entrypoint implementation.
+-}
 module CabalDepGraph.App (
-    -- * Entrypoint
+    -- * Entrypoints
     runCliOptions,
+    runCliOptionsInDir,
 ) where
 
-import CabalDepGraph.Cli (CliOptions (..))
-import CabalDepGraph.Types (AppError (..))
+import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
+import CabalDepGraph.CabalParser (parseCabalFile)
+import CabalDepGraph.Cli (CliOptions (..), Command (..), renderHelpText)
+import CabalDepGraph.Git (GitOps (..), mkGitOps, mkGitOpsInDir)
+import CabalDepGraph.Graph (buildGraph)
+import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph, runOnGraphDelta)
+import CabalDepGraph.Types (
+    AppError (..),
+    DeltaRange (..),
+    PackageInfo,
+    ParseError,
+    Rev,
+    mkRev,
+ )
+import Control.Exception (SomeException, try)
+import Data.Either (partitionEithers)
+import Data.List (isSuffixOf)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
+import qualified Data.Text as T
+import Prelude hiding (readFile)
 
--- | Run the full CLI pipeline for the given 'CliOptions', returning either
--- an 'AppError' or the rendered output 'Text'.
---
--- RED stub: always returns @Left (GitError "acceptance runCliOptions: RED stub")@.
--- Implement dispatch in GREEN phase.
---
--- cabal-graph-9mb.4.5
+{- | Run the full CLI pipeline for the given 'CliOptions', returning either
+an 'AppError' or the rendered output 'Text'.
+
+Uses production 'mkGitOps' (process CWD) and the existing 'Runner' dispatch
+paths, preserving exact behaviour parity with the @Main@ executable entry
+point.
+
+cabal-graph-9mb.4.5
+-}
 runCliOptions :: CliOptions -> IO (Either AppError Text)
-runCliOptions _opts = pure (Left (GitError "acceptance runCliOptions: RED stub"))
+runCliOptions = runCliOptionsWithOps mkGitOps
+
+{- | Like 'runCliOptions' but runs all git commands inside the given directory.
+
+Useful for acceptance tests that create real git repositories in temp dirs
+without changing the process working directory.
+
+cabal-graph-9mb.4.5
+-}
+runCliOptionsInDir :: FilePath -> CliOptions -> IO (Either AppError Text)
+runCliOptionsInDir dir = runCliOptionsWithOps (mkGitOpsInDir dir)
+
+-- | Internal dispatch shared by 'runCliOptions' and 'runCliOptionsInDir'.
+runCliOptionsWithOps :: GitOps IO -> CliOptions -> IO (Either AppError Text)
+runCliOptionsWithOps ops opts =
+    case cliCommand opts of
+        CmdHelp -> pure (Right renderHelpText)
+        _ -> case cliEvolution opts of
+            Just _ -> runEvolutionCommand ops opts
+            Nothing -> case cliDelta opts of
+                Just dr -> do
+                    revsResult <- resolveDeltaRangeIO ops dr
+                    case revsResult of
+                        Left err -> pure (Left err)
+                        Right (baseRev, headRev) -> do
+                            baseGbrResult <- buildGraphAtRevIO ops baseRev
+                            case baseGbrResult of
+                                Left err -> pure (Left err)
+                                Right baseGbr -> do
+                                    headGbrResult <- buildGraphAtRevIO ops headRev
+                                    case headGbrResult of
+                                        Left err -> pure (Left err)
+                                        Right headGbr ->
+                                            pure $
+                                                rrOutput
+                                                    <$> runOnGraphDelta opts (gbrGraph baseGbr) (gbrGraph headGbr)
+                Nothing -> do
+                    gbrResult <- buildGraphAtRevIO ops (mkRev "HEAD")
+                    case gbrResult of
+                        Left err -> pure (Left err)
+                        Right gbr ->
+                            pure $ rrOutput <$> runOnGraph opts (gbrGraph gbr)
+
+------------------------------------------------------------------------
+-- Git helpers (mirrors Main.hs)
+------------------------------------------------------------------------
+
+{- | Build the dependency graph at an explicit revision using the production
+'GitOps IO', converting any exception to 'GitError'.
+-}
+buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
+buildGraphAtRevIO ops rev = do
+    filesResult <- tryGit (listFiles ops rev)
+    case filesResult of
+        Left err -> pure (Left err)
+        Right allFiles -> do
+            let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
+            readResults <- mapM (readAndParseIO ops rev) cabalPaths
+            case sequence readResults of
+                Left err -> pure (Left err)
+                Right perFile -> do
+                    let (parseErrors, pkgs) = partitionEithers perFile
+                    case buildGraph pkgs of
+                        Left err -> pure (Left err)
+                        Right graph -> do
+                            let report = case parseErrors of
+                                    [] -> ParseClean
+                                    e : es -> ParseWithErrors (e :| es)
+                            pure (Right (GraphBuildResult graph cabalPaths report))
+
+readAndParseIO ::
+    GitOps IO ->
+    Rev ->
+    FilePath ->
+    IO (Either AppError (Either ParseError PackageInfo))
+readAndParseIO ops rev path = do
+    bytesResult <- tryGit (CabalDepGraph.Git.readFile ops rev path)
+    pure $ case bytesResult of
+        Left err -> Left err
+        Right bytes -> Right (parseCabalFile path bytes)
+
+-- | Run an IO git action, wrapping any exception as 'GitError'.
+tryGit :: IO a -> IO (Either AppError a)
+tryGit action = do
+    res <- tryAnySomeException action
+    pure $ case res of
+        Left ex -> Left (GitError (T.pack (show ex)))
+        Right v -> Right v
+
+tryAnySomeException :: IO a -> IO (Either SomeException a)
+tryAnySomeException = try
+
+{- | Resolve a 'DeltaRange' to a concrete @(base, head)@ revision pair in IO.
+
+  * 'DefaultDelta'      — calls @mergeBase "main" "HEAD"@ first; falls back
+                          to @"master"@ when that fails; returns 'NoBaseBranch'
+                          when both fail.
+  * 'ExplicitBase' b    — returns @(b, "HEAD")@ directly.
+  * 'ExplicitRange' b h — returns @(b, h)@ directly.
+
+cabal-graph-9mb.4.5
+-}
+resolveDeltaRangeIO :: GitOps IO -> DeltaRange -> IO (Either AppError (Rev, Rev))
+resolveDeltaRangeIO ops DefaultDelta = do
+    resMain <- tryGit (mergeBase ops (mkRev "main") (mkRev "HEAD"))
+    case resMain of
+        Right base -> pure (Right (base, mkRev "HEAD"))
+        Left _ -> do
+            resMaster <- tryGit (mergeBase ops (mkRev "master") (mkRev "HEAD"))
+            case resMaster of
+                Right base -> pure (Right (base, mkRev "HEAD"))
+                Left _ -> pure (Left NoBaseBranch)
+resolveDeltaRangeIO _ops (ExplicitBase rev) =
+    pure (Right (rev, mkRev "HEAD"))
+resolveDeltaRangeIO _ops (ExplicitRange base hd) =
+    pure (Right (base, hd))

@@ -1,10 +1,11 @@
--- | Acceptance tests for the cabal-dep-graph CLI pipeline using real git repos.
---
--- cabal-graph-9mb.4.5: end-to-end tests that create real git repositories
--- in temp dirs and invoke the production CLI pipeline through 'runCliOptions'.
+{- | Acceptance tests for the cabal-dep-graph CLI pipeline using real git repos.
+
+cabal-graph-9mb.4.5: end-to-end tests that create real git repositories
+in temp dirs and invoke the production CLI pipeline through 'runCliOptions'.
+-}
 module Acceptance.RealRepoSpec (spec) where
 
-import CabalDepGraph.App (runCliOptions)
+import CabalDepGraph.App (runCliOptionsInDir)
 import CabalDepGraph.Cli (CliOptions (..), Command (..))
 import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
 import CabalDepGraph.Types (
@@ -85,9 +86,9 @@ firstCommitSha dir = filter (/= '\n') <$> gitCmd dir "git rev-list --max-parents
 
 spec :: Spec
 spec =
-    -- | cabal-graph-9mb.4.5: acceptance e2e tests with real git repos
+    -- \| cabal-graph-9mb.4.5: acceptance e2e tests with real git repos
     describe "Acceptance.RealRepoSpec" $ do
-        -- | cabal-graph-9mb.4.5 SCENARIO 1:
+        -- \| cabal-graph-9mb.4.5 SCENARIO 1:
         -- Real repo, two commits, delta range.
         -- ripple-score alpha with Terminal NoColor + --delta should return
         -- Right output that contains metric text and "-- delta:" marker.
@@ -120,7 +121,7 @@ spec =
 
                 -- cabal-graph-9mb.4.5: RED stub always returns Left.
                 -- The test therefore FAILS here (Left does not satisfy isRight).
-                result <- runCliOptions opts
+                result <- runCliOptionsInDir dir opts
                 result `shouldSatisfy` isRight
                 case result of
                     Left _ -> pure () -- already failed above
@@ -129,7 +130,7 @@ spec =
                         T.isInfixOf "alpha" txt `shouldBe` True
                         T.isInfixOf "-- delta:" txt `shouldBe` True
 
-        -- | cabal-graph-9mb.4.5 SCENARIO 2:
+        -- \| cabal-graph-9mb.4.5 SCENARIO 2:
         -- Real repo, evolution range, blast-radius + JSON.
         -- JSON output should decode to an object with a "timeSeries" key.
         it "SCENARIO 2: blast-radius with evolution range produces JSON with timeSeries key" $
@@ -161,7 +162,7 @@ spec =
 
                 -- cabal-graph-9mb.4.5: RED stub always returns Left.
                 -- The test therefore FAILS here (Left does not satisfy isRight).
-                result <- runCliOptions opts
+                result <- runCliOptionsInDir dir opts
                 result `shouldSatisfy` isRight
                 case result of
                     Left _ -> pure () -- already failed above
