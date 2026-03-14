@@ -3053,6 +3053,69 @@ spec = describe "CabalDepGraph scaffold" $ do
                                                         )
                                                         (pTotal >= unModuleCount (dwTotalWeight qResult))
 
+        -- \| RIPPLE_SCORE-QA-001: rsScore equals the sum of module counts in
+        -- \| rsTopContributors.  This verifies that mkRippleScoreResult's internal
+        -- \| aggregation is consistent with the contributor breakdown field.
+        prop "RIPPLE_SCORE-QA-001: rsScore equals sum of rsTopContributors module counts" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \pkg ->
+                    case rippleScore g pkg of
+                        Left err ->
+                            QC.counterexample
+                                ( "RIPPLE_SCORE-QA-001: expected Right but got Left for pkg "
+                                    <> show pkg
+                                    <> ": "
+                                    <> show err
+                                )
+                                False
+                        Right result ->
+                            let contribSum = sum (map (unModuleCount . snd) (rsTopContributors result))
+                                score = unRippleScore (rsScore result)
+                             in QC.counterexample
+                                    ( "RIPPLE_SCORE-QA-001: score="
+                                        <> show score
+                                        <> " contribSum="
+                                        <> show contribSum
+                                        <> " pkg="
+                                        <> show pkg
+                                    )
+                                    (score == contribSum)
+
+        -- \| RIPPLE_SCORE-QA-001: every contributor package name is a member of
+        -- \| the blast radius for that package.  This verifies that
+        -- \| rippleScoreContributors and blastRadius agree on the set of affected
+        -- \| packages (i.e., no contributor appears outside the blast radius).
+        prop "RIPPLE_SCORE-QA-001: all contributor package names are members of blast radius" $
+            QC.forAll genDagFixture $ \(g, names) ->
+                QC.forAll (QC.elements names) $ \pkg ->
+                    case (rippleScore g pkg, blastRadius g pkg) of
+                        (Left err, _) ->
+                            QC.counterexample
+                                ( "RIPPLE_SCORE-QA-001: rippleScore returned Left for pkg "
+                                    <> show pkg
+                                    <> ": "
+                                    <> show err
+                                )
+                                False
+                        (_, Left err) ->
+                            QC.counterexample
+                                ( "RIPPLE_SCORE-QA-001: blastRadius returned Left for pkg "
+                                    <> show pkg
+                                    <> ": "
+                                    <> show err
+                                )
+                                False
+                        (Right result, Right br) ->
+                            let contribs = rsTopContributors result
+                                outsiders = filter (\(p, _) -> p `Set.notMember` brPackages br) contribs
+                             in QC.counterexample
+                                    ( "RIPPLE_SCORE-QA-001: contributors not in blast radius: "
+                                        <> show (map fst outsiders)
+                                        <> " pkg="
+                                        <> show pkg
+                                    )
+                                    (null outsiders)
+
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.JsonLines RED tests
     -- -----------------------------------------------------------------------
@@ -4310,6 +4373,33 @@ spec = describe "CabalDepGraph scaffold" $ do
                             names `shouldBe` ["alpha-dep", "beta-dep", "gamma-dep"]
                             -- FR-002: counts non-increasing
                             counts `shouldBe` [10, 10, 5]
+
+        -- \| RIPPLE_SCORE-QA-001 (SC-003): exact rsTopContributors list and order
+        -- for a fixed chain fixture: base-lib(2) ← middle(6) ← top(8).
+        --
+        -- Blast radius of base-lib = {middle, top}.
+        -- Sorted by count desc then name asc: [(top,8),(middle,6)].
+        -- rsTopContributors must match that exact list in that exact order.
+        it "RIPPLE_SCORE-QA-001 (SC-003): rsTopContributors exact list and order for chain fixture" $
+            -- SC-003: chain base-lib ← middle ← top; query base-lib.
+            -- Expected contributors (desc by count): [(top,8),(middle,6)].
+            case buildGraph fr001Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case rippleScore g (mkPackageName "base-lib") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            -- RIPPLE_SCORE-QA-001: top-contributors list matches exactly.
+                            let contribs = rsTopContributors result
+                                names = map (unPackageName . fst) contribs
+                                counts = map (unModuleCount . snd) contribs
+                            -- exact order: top(8) before middle(6) — count desc.
+                            names `shouldBe` ["top", "middle"]
+                            counts `shouldBe` [8, 6]
+                            -- length must equal blastRadiusCount.
+                            length contribs `shouldBe` rsBlastRadiusCount result
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Delta RED tests
