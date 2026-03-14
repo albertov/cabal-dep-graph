@@ -12,6 +12,15 @@ module CabalDepGraph.Score.Types (
     WhyDependsResult (..),
     mkWhyDependsResult,
 
+    -- * WhyPathAnnotation
+    WhyPathAnnotation (..),
+
+    -- * WhyDependsPath
+    WhyDependsPath (..),
+
+    -- * WhyDependsTreeNode
+    WhyDependsTreeNode (..),
+
     -- * DepWeightResult
     DepWeightResult (..),
     mkDepWeightResult,
@@ -41,6 +50,7 @@ module CabalDepGraph.Score.Types (
 
 import CabalDepGraph.Types (ModuleCount, PackageName, mkModuleCount, unModuleCount, unPackageName)
 import Data.List (sortBy)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Ord (Down (..))
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -101,6 +111,70 @@ mkWhyDependsResult src tgt paths truncated truncatedCount =
         , wdTruncated = truncated
         , wdTruncatedCount = truncatedCount
         }
+
+------------------------------------------------------------------------
+-- WhyPathAnnotation
+------------------------------------------------------------------------
+
+{- | Annotation for a dependency path in a delta comparison.
+
+WHY_DEPENDS-FR-003: when @--delta@ is active, each path SHALL be
+annotated as NEW, REMOVED, or UNCHANGED.
+-}
+data WhyPathAnnotation
+    = WhyPathNew
+    | WhyPathRemoved
+    | WhyPathUnchanged
+    deriving (Show, Eq, Ord, Enum, Bounded)
+
+------------------------------------------------------------------------
+-- WhyDependsPath
+------------------------------------------------------------------------
+
+{- | A single dependency path together with its delta annotation.
+
+WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
+-}
+data WhyDependsPath = WhyDependsPath
+    { wdpNodes :: !(NonEmpty PackageName)
+    , wdpAnnotation :: !WhyPathAnnotation
+    }
+    deriving (Show, Eq)
+
+------------------------------------------------------------------------
+-- WhyDependsTreeNode
+------------------------------------------------------------------------
+
+{- | A node in a prefix-collapsed tree of dependency paths.
+
+WHY_DEPENDS-FR-002: dependency paths SHALL be displayed as a tree that
+collapses common prefixes.
+
+Three constructors cover all valid states:
+
+* 'WhyDependsInternal' – an intermediate node that is NOT itself a
+  path terminus; it always has children and carries no annotation.
+* 'WhyDependsTerminalLeaf' – a terminus node with no children.
+* 'WhyDependsTerminalBranch' – a terminus node that is ALSO a branching
+  point (the path ends here AND sub-paths continue from here).
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004
+-}
+data WhyDependsTreeNode
+    = WhyDependsInternal
+        { wdtnPackage :: !PackageName
+        , wdtnChildren :: !(NonEmpty WhyDependsTreeNode)
+        }
+    | WhyDependsTerminalLeaf
+        { wdtnPackage :: !PackageName
+        , wdtnAnnotation :: !WhyPathAnnotation
+        }
+    | WhyDependsTerminalBranch
+        { wdtnPackage :: !PackageName
+        , wdtnAnnotation :: !WhyPathAnnotation
+        , wdtnChildren :: !(NonEmpty WhyDependsTreeNode)
+        }
+    deriving (Show, Eq)
 
 ------------------------------------------------------------------------
 -- DepWeightResult

@@ -9,6 +9,7 @@ All renderers are pure, deterministic, and return 'Data.Aeson.Value'.
 module CabalDepGraph.Output.Json (
     renderBlastRadiusResult,
     renderWhyDependsResult,
+    renderWhyDependsDeltaResult,
     renderDepthResult,
     renderHubScoreResult,
     renderGraphBuildResult,
@@ -24,10 +25,13 @@ import CabalDepGraph.Score.Types (
     ReportSummary (..),
     RippleReportResult (..),
     RippleReportRow (..),
+    WhyDependsPath (..),
     WhyDependsResult (..),
+    WhyPathAnnotation (..),
     unRippleScore,
  )
 import CabalDepGraph.Types (
+    Delta (..),
     peMessage,
     pePath,
     unModuleCount,
@@ -37,7 +41,7 @@ import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.Aeson.Key (fromText)
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.List (sort, sortOn)
-import Data.List.NonEmpty (toList)
+import Data.List.NonEmpty (NonEmpty (..), toList)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (pack)
@@ -200,3 +204,50 @@ renderRippleReportResult r =
             , "fanIn" .= rrFanIn row
             , "fanOut" .= rrFanOut row
             ]
+
+{- | Render a delta 'WhyDependsResult' pair as a JSON object, annotating
+each path with its delta status (NEW / REMOVED / UNCHANGED).
+
+Schema:
+@{ "source": String, "target": String, "annotatedPaths":
+   [{ "path": [String], "annotation": "NEW" | "REMOVED" | "UNCHANGED" }] }@
+
+WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
+
+STUB: implementation not yet provided; always emits all head paths as
+\"UNCHANGED\".  Tests will fail because head-only paths must be \"NEW\".
+-}
+renderWhyDependsDeltaResult :: Delta WhyDependsResult -> Value
+renderWhyDependsDeltaResult delta =
+    -- STUB: ignore base, emit all head paths as UNCHANGED.
+    let headResult = deltaHead delta
+        annotatedPaths =
+            [ WhyDependsPath
+                { wdpNodes = toNonEmpty rawPath
+                , wdpAnnotation = WhyPathUnchanged
+                }
+            | rawPath <- wdPaths headResult
+            , not (null rawPath)
+            ]
+     in object
+            [ "source" .= unPackageName (wdSource headResult)
+            , "target" .= unPackageName (wdTarget headResult)
+            , "annotatedPaths" .= map renderAnnotatedPath annotatedPaths
+            ]
+  where
+    -- Safe: only called when rawPath is non-empty (guarded above).
+    toNonEmpty :: [a] -> NonEmpty a
+    toNonEmpty [] = error "renderWhyDependsDeltaResult.toNonEmpty: impossible empty"
+    toNonEmpty (x : xs) = x :| xs
+
+    renderAnnotatedPath :: WhyDependsPath -> Value
+    renderAnnotatedPath wp =
+        object
+            [ "path" .= map unPackageName (toList (wdpNodes wp))
+            , "annotation" .= renderAnnotation (wdpAnnotation wp)
+            ]
+
+    renderAnnotation :: WhyPathAnnotation -> String
+    renderAnnotation WhyPathNew = "NEW"
+    renderAnnotation WhyPathRemoved = "REMOVED"
+    renderAnnotation WhyPathUnchanged = "UNCHANGED"

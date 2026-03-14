@@ -1,12 +1,26 @@
 module CabalDepGraph.Query.WhyDepends (
     -- * Query
     whyDepends,
+
+    -- * Tree-collapse adapter
+    collapseWhyDependsPaths,
+
+    -- * Delta-path annotation adapter
+    annotateWhyDependsDeltaPaths,
 ) where
 
 import CabalDepGraph.Graph (DepGraph, unDepGraph)
-import CabalDepGraph.Score.Types (WhyDependsResult, mkWhyDependsResult)
+import CabalDepGraph.Score.Types (
+    WhyDependsPath (..),
+    WhyDependsResult (..),
+    WhyDependsTreeNode (..),
+    WhyPathAnnotation (..),
+    mkWhyDependsResult,
+ )
 import CabalDepGraph.Types (AppError (..), PackageName, unPackageName)
 import Data.List (foldl', sortBy)
+import Data.List.NonEmpty (NonEmpty)
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 
@@ -147,3 +161,46 @@ countPathsExact fwdMap start goal =
     step visited _ neighbour =
         let visited' = Set.insert neighbour visited
          in go visited' neighbour
+
+------------------------------------------------------------------------
+-- Tree-collapse adapter (STUB)
+------------------------------------------------------------------------
+
+{- | Collapse a non-empty list of annotated dependency paths into a
+prefix-compressed tree.
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: common path prefixes SHALL
+appear once in the tree, with branching occurring at the first
+diverging node.
+
+STUB: implementation not yet provided; always returns a single
+'WhyDependsTerminalLeaf' from the head path's last node.  Tests will
+fail on the stub because the tree structure is wrong.
+-}
+collapseWhyDependsPaths :: NonEmpty WhyDependsPath -> WhyDependsTreeNode
+collapseWhyDependsPaths paths =
+    -- STUB: return a trivial leaf from the first path's last node.
+    WhyDependsTerminalLeaf (NE.last (wdpNodes (NE.head paths))) (wdpAnnotation (NE.head paths))
+
+------------------------------------------------------------------------
+-- Delta-path annotation adapter (STUB)
+------------------------------------------------------------------------
+
+{- | Annotate each path in the head result relative to the base result.
+
+WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: when @--delta@ is active,
+each path SHALL be annotated 'WhyPathNew' if it appears only in the
+head, 'WhyPathRemoved' if only in the base, or 'WhyPathUnchanged' if
+in both.
+
+STUB: implementation not yet provided; always annotates every path
+'WhyPathUnchanged'.  Tests will fail on the stub because new/removed
+paths receive the wrong annotation.
+-}
+annotateWhyDependsDeltaPaths :: WhyDependsResult -> WhyDependsResult -> [WhyDependsPath]
+annotateWhyDependsDeltaPaths _base headResult =
+    -- STUB: treat every head path as Unchanged regardless of base.
+    [ WhyDependsPath (NE.fromList p) WhyPathUnchanged
+    | p <- wdPaths headResult
+    , not (null p)
+    ]

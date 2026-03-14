@@ -25,6 +25,7 @@ import CabalDepGraph.Output.Json (
     renderGraphBuildResult,
     renderHubScoreResult,
     renderRippleReportResult,
+    renderWhyDependsDeltaResult,
     renderWhyDependsResult,
  )
 import CabalDepGraph.Output.JsonLines (encodeJsonLine, encodeJsonLines)
@@ -47,7 +48,7 @@ import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Lint (checkLint, checkLintDelta, validateLintConfig)
-import CabalDepGraph.Query.WhyDepends (whyDepends)
+import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths, whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -57,7 +58,10 @@ import CabalDepGraph.Score.Types (
     RippleReportResult (..),
     RippleReportRow (..),
     RippleScoreResult (..),
+    WhyDependsPath (..),
     WhyDependsResult (..),
+    WhyDependsTreeNode (..),
+    WhyPathAnnotation (..),
     mkBlastRadiusResult,
     mkDepWeightResult,
     mkDepthResult,
@@ -2086,6 +2090,211 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "WHY_DEPENDS-SC-008 HTML: output includes truncation count notice" $
             let result = renderWhyDependsHtml truncatedFixture
              in result `shouldSatisfy` T.isInfixOf "additional paths truncated"
+
+
+    -- -----------------------------------------------------------------------
+    -- WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: tree-collapse adapter
+    -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: collapseWhyDependsPaths" $ do
+        let mkPN = mkPackageName
+            mkPath nodes ann =
+                WhyDependsPath
+                    { wdpNodes = NonEmpty.fromList (map mkPN nodes)
+                    , wdpAnnotation = ann
+                    }
+
+            -- Fixture: two paths sharing prefix "app -> api":
+            --   app -> api -> middleware -> core
+            --   app -> api -> auth -> core
+            -- After collapsing, "app" and "api" must appear once as
+            -- internal/branching nodes; "middleware" and "auth" branch
+            -- independently.
+            sharedPath1 = mkPath ["app", "api", "middleware", "core"] WhyPathUnchanged
+            sharedPath2 = mkPath ["app", "api", "auth", "core"] WhyPathUnchanged
+            paths2 = NonEmpty.fromList [sharedPath1, sharedPath2]
+
+        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- The root of the collapsed tree must be the shared prefix start ("app").
+        -- STUB: collapseWhyDependsPaths returns a leaf from the LAST node of the
+        -- first path ("core"), so wdtnPackage ≠ "app" → test fails on stub.
+        it "WHY_DEPENDS-SC-004: root node package is 'app' (common prefix start)" $
+            -- | WHY_DEPENDS-FR-002: "display dependency paths as a tree structure that collapses common prefixes" | spec
+            let tree = collapseWhyDependsPaths paths2
+             in wdtnPackage tree `shouldBe` mkPN "app"
+
+        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- The shared prefix "app -> api" must be collapsed: the tree rooted at "app"
+        -- must have exactly one child "api" (not two separate "api" nodes).
+        -- STUB: returns a terminal leaf, so wdtnChildren doesn't exist on the
+        -- root constructor → we verify via Show that a single "api" branch is present.
+        -- We assert the root is WhyDependsInternal (has children) and its sole
+        -- child's package is "api".
+        it "WHY_DEPENDS-SC-004: 'app -> api' shared prefix appears once (one 'api' child)" $
+            -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 | spec
+            let tree = collapseWhyDependsPaths paths2
+             in case tree of
+                    WhyDependsInternal _ children ->
+                        -- The single child of "app" must be the "api" branch.
+                        let child = NonEmpty.head children
+                         in wdtnPackage child `shouldBe` mkPN "api"
+                    WhyDependsTerminalLeaf{} ->
+                        expectationFailure
+                            "expected WhyDependsInternal root with 'api' child but got WhyDependsTerminalLeaf"
+                    WhyDependsTerminalBranch{} ->
+                        expectationFailure
+                            "expected WhyDependsInternal root but got WhyDependsTerminalBranch"
+
+        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- After the shared "app -> api" prefix, the tree must branch into two children:
+        -- "middleware" and "auth". This verifies the branching at the divergence point.
+        -- STUB: returns a single leaf → branching is absent → test fails.
+        it "WHY_DEPENDS-SC-004: 'api' node branches into 'middleware' and 'auth' children" $
+            -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 | spec
+            let tree = collapseWhyDependsPaths paths2
+                -- Navigate: root(app) -> child(api) -> children should contain {middleware, auth}
+                apiNode = case tree of
+                    WhyDependsInternal _ cs -> NonEmpty.head cs
+                    _ -> WhyDependsTerminalLeaf (mkPN "stub-root") WhyPathUnchanged
+                childPackages = case apiNode of
+                    WhyDependsInternal _ cs -> map wdtnPackage (NonEmpty.toList cs)
+                    WhyDependsTerminalBranch _ _ cs -> map wdtnPackage (NonEmpty.toList cs)
+                    WhyDependsTerminalLeaf{} -> []
+             in Set.fromList childPackages
+                    `shouldBe` Set.fromList [mkPN "middleware", mkPN "auth"]
+
+    -- -----------------------------------------------------------------------
+    -- WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: delta-path annotation adapter
+    -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: annotateWhyDependsDeltaPaths" $ do
+        let mkPN = mkPackageName
+            headNodes = map mkPN ["app", "api-server", "logging"]
+            sharedPathNodes = map mkPN ["app", "api-server", "core"]
+
+            -- base has: app -> api-server -> core
+            -- head has: app -> api-server -> core  (shared)
+            --           app -> api-server -> logging  (new in head)
+            baseResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "core")
+                    [sharedPathNodes]
+                    False
+                    0
+            headResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "core")
+                    [sharedPathNodes, headNodes]
+                    False
+                    0
+
+            annotated = annotateWhyDependsDeltaPaths baseResult headResult
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The path "app -> api-server -> logging" appears only in head, so it
+        -- must be annotated WhyPathNew.
+        -- STUB: always returns WhyPathUnchanged → assertion fails.
+        it "WHY_DEPENDS-SC-005: head-only path 'app->api-server->logging' is annotated WhyPathNew" $
+            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- | WHY_DEPENDS-SC-005: "new edge introduces path...mark that path NEW" | spec
+            let matchingAnnot =
+                    [ wdpAnnotation p
+                    | p <- annotated
+                    , NonEmpty.toList (wdpNodes p) == headNodes
+                    ]
+             in case matchingAnnot of
+                    [] ->
+                        expectationFailure $
+                            "path " <> show (map unPackageName headNodes)
+                                <> " not found in annotated result"
+                    (ann : _) ->
+                        ann `shouldBe` WhyPathNew
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The path "app -> api-server -> core" appears in BOTH base and head,
+        -- so it must be annotated WhyPathUnchanged.
+        -- STUB: returns WhyPathUnchanged for all → this accidentally passes.
+        -- Included to anchor the contract; it will start failing if the stub
+        -- is changed to return WhyPathNew for everything.
+        it "WHY_DEPENDS-SC-005: shared path 'app->api-server->core' is annotated WhyPathUnchanged" $
+            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            let matchingAnnot =
+                    [ wdpAnnotation p
+                    | p <- annotated
+                    , NonEmpty.toList (wdpNodes p) == sharedPathNodes
+                    ]
+             in case matchingAnnot of
+                    [] ->
+                        expectationFailure $
+                            "path " <> show (map unPackageName sharedPathNodes)
+                                <> " not found in annotated result"
+                    (ann : _) ->
+                        ann `shouldBe` WhyPathUnchanged
+
+    -- -----------------------------------------------------------------------
+    -- WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: JSON delta adapter
+    -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: renderWhyDependsDeltaResult" $ do
+        let mkPN = mkPackageName
+            sharedPath = map mkPN ["app", "api-server", "core"]
+            newHeadPath = map mkPN ["app", "api-server", "logging"]
+
+            baseResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "core")
+                    [sharedPath]
+                    False
+                    0
+            headResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "core")
+                    [sharedPath, newHeadPath]
+                    False
+                    0
+            deltaResult = Delta{deltaBase = baseResult, deltaHead = headResult}
+            rendered = renderWhyDependsDeltaResult deltaResult
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The JSON output must include an "annotatedPaths" key.
+        -- STUB: always emits UNCHANGED for all → this sub-test passes on stub (structure OK).
+        -- Kept to verify the schema shape.
+        it "WHY_DEPENDS-SC-005 JSON: 'annotatedPaths' key is present in output" $
+            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path" | spec
+            case rendered of
+                Aeson.Object obj ->
+                    KeyMap.member "annotatedPaths" obj `shouldBe` True
+                other ->
+                    expectationFailure $ "expected JSON Object but got: " <> show other
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- The head-only path (app -> api-server -> logging) must appear in
+        -- annotatedPaths with annotation "NEW".
+        -- STUB: emits UNCHANGED for all → annotation is "UNCHANGED" ≠ "NEW" → test fails.
+        it "WHY_DEPENDS-SC-005 JSON: head-only path 'app->api-server->logging' has annotation \"NEW\"" $
+            -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005 | spec
+            let newPathTexts = map unPackageName newHeadPath
+                annotatedPaths = case rendered of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "annotatedPaths" obj of
+                            Just (Aeson.Array arr) -> arr
+                            _ -> mempty
+                    _ -> mempty
+                -- Find the entry whose "path" matches newHeadPath
+                matchAnnotation =
+                    [ ann
+                    | Aeson.Object entry <- foldr (:) [] annotatedPaths
+                    , Just (Aeson.Array pathArr) <- [KeyMap.lookup "path" entry]
+                    , map Aeson.String newPathTexts == foldr (:) [] pathArr
+                    , Just (Aeson.String ann) <- [KeyMap.lookup "annotation" entry]
+                    ]
+             in case matchAnnotation of
+                    [] ->
+                        expectationFailure
+                            "head-only path not found with annotation in annotatedPaths JSON"
+                    (ann : _) ->
+                        ann `shouldBe` "NEW"
 
 
     -- \| DEPTH-FR-001 / DEPTH-FR-002 / DEPTH-SC-001 / DEPTH-SC-002 / DEPTH-EDGE-001
