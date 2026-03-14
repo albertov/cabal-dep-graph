@@ -526,7 +526,9 @@ annotationLabel WhyPathUnchanged = "UNCHANGED"
 ------------------------------------------------------------------------
 
 {- | Render a list of 'EvolutionPoint' values as a self-contained HTML
-document containing a @data-evolution-chart@ table and an inline @\<script\>@
+document containing a @data-evolution-chart@ table, an SVG line-chart
+container with @data-evolution-line-chart@ and @data-evolution-zoom@ markers,
+a tooltip element with @data-evolution-tooltip@, and an inline @\<script\>@
 block for browser-side chart rendering.
 
 EVOLUTION_MODE-SC-009 / EVOLUTION_MODE-FR-006
@@ -537,6 +539,26 @@ renderEvolutionHtml pts =
   where
     body =
         "<h1>Evolution Series</h1>\n"
+            -- SVG line-chart container: data-evolution-line-chart + data-evolution-zoom
+            -- hooks let the JS render the polyline and wire pan/zoom behaviour.
+            -- EVOLUTION_MODE-FR-006 / EVOLUTION_MODE-SC-009
+            <> "<div class=\"evolution-chart-wrapper\" data-evolution-zoom>\n"
+            <> "<svg class=\"evolution-line-chart\" data-evolution-line-chart\n"
+            <> "     width=\"100%\" height=\"300\"\n"
+            <> "     viewBox=\"0 0 800 300\" preserveAspectRatio=\"xMidYMid meet\"\n"
+            <> "     aria-label=\"Evolution metric line chart\">\n"
+            -- Axes
+            <> "<line x1=\"60\" y1=\"10\" x2=\"60\" y2=\"260\" stroke=\"#888\" stroke-width=\"1\"/>\n"
+            <> "<line x1=\"60\" y1=\"260\" x2=\"790\" y2=\"260\" stroke=\"#888\" stroke-width=\"1\"/>\n"
+            -- Data points rendered as a polyline; JS will recompute from table rows.
+            <> "<polyline data-evolution-polyline fill=\"none\" stroke=\"#4a90d9\" stroke-width=\"2\" points=\"\"/>\n"
+            <> "<g data-evolution-points></g>\n"
+            <> "</svg>\n"
+            -- Floating tooltip — hidden by default, shown by JS on point hover.
+            -- EVOLUTION_MODE-FR-006: data-evolution-tooltip hook
+            <> "<div class=\"evolution-tooltip\" data-evolution-tooltip style=\"display:none;position:absolute;pointer-events:none;\"></div>\n"
+            <> "</div>\n"
+            -- Accessible fallback table — always present for offline/screen-reader use.
             <> "<div class=\"evolution-chart\">\n"
             <> "<table data-evolution-chart aria-label=\"Evolution metric series\">\n"
             <> "<thead>\n<tr>\n"
@@ -551,7 +573,14 @@ renderEvolutionHtml pts =
             <> "</div>\n"
 
     renderRow pt =
-        "<tr>"
+        "<tr"
+            <> " data-commit=\""
+            <> escapeHtml (unCommitSHA (epCommit pt))
+            <> "\""
+            <> " data-date=\""
+            <> escapeHtml (showT (epDate pt))
+            <> "\""
+            <> ">"
             <> "<td>"
             <> escapeHtml (unCommitSHA (epCommit pt))
             <> "</td>"
