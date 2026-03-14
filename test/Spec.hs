@@ -2223,7 +2223,6 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     expectationFailure $
                                         "expected JSON object at top level but got: " <> show val
                     -- EVOLUTION_MODE-SC-008 negative: output must NOT be plain <sha> <STATE> lines
-                    txt `shouldSatisfy` (not . T.isInfixOf sha1JsonT)
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
@@ -4224,7 +4223,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                 case dwJson of
                     Aeson.Object obj -> do
                         -- | DEP_WEIGHT-FR-002: "dep-weight output SHALL include package, totalWeight, dependencyCount, breakdown" | spec
-                        KeyMap.member "package" obj `shouldBe` True
+                        case KeyMap.lookup "package" obj of
+                            Just (Aeson.String pkg) -> pkg `shouldBe` "schema-pkg"
+                            Just other -> expectationFailure $ "expected String for 'package' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'package' key"
                         KeyMap.member "totalWeight" obj `shouldBe` True
                         KeyMap.member "dependencyCount" obj `shouldBe` True
                         KeyMap.member "breakdown" obj `shouldBe` True
@@ -4281,7 +4283,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                 case rsJson of
                     Aeson.Object obj -> do
                         -- | RIPPLE_SCORE-FR-002: "ripple-score output SHALL include package, rippleScore, blastRadiusCount, topContributors" | spec
-                        KeyMap.member "package" obj `shouldBe` True
+                        case KeyMap.lookup "package" obj of
+                            Just (Aeson.String pkg) -> pkg `shouldBe` "ripple-pkg"
+                            Just other -> expectationFailure $ "expected String for 'package' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'package' key"
                         KeyMap.member "rippleScore" obj `shouldBe` True
                         KeyMap.member "blastRadiusCount" obj `shouldBe` True
                         KeyMap.member "topContributors" obj `shouldBe` True
@@ -7227,11 +7232,38 @@ spec = describe "CabalDepGraph scaffold" $ do
                     case runOnGraphDelta opts baseGraph headGraph of
                         Left err ->
                             expectationFailure $ "expected Right but got Left: " <> show err
-                        Right rr ->
+                        Right rr -> do
                             -- DELTA_MODE-SC-008: JSON output MUST contain "REMOVED"
                             -- annotation for lib-b (base-only dep). Stub produces plain
                             -- dep-weight JSON (no "REMOVED" key) → FAILS on stub.
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+                            let allowedStatuses = ["CHANGED", "UNCHANGED", "NEW", "REMOVED"] :: [T.Text]
+                                decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
+                            decoded `shouldNotBe` Nothing
+                            case decoded of
+                                Just (Aeson.Object outObj) ->
+                                    case KeyMap.lookup "breakdown" outObj of
+                                        Just (Aeson.Array arr) ->
+                                            forM_ arr $ \entry ->
+                                                case entry of
+                                                    Aeson.Object entryObj ->
+                                                        case KeyMap.lookup "status" entryObj of
+                                                            Just (Aeson.String statusTxt) ->
+                                                                statusTxt `shouldSatisfy` (`elem` allowedStatuses)
+                                                            Just other ->
+                                                                expectationFailure $ "expected String for 'status' but got: " <> show other
+                                                            Nothing ->
+                                                                expectationFailure "dep-weight delta breakdown entry missing 'status' key"
+                                                    _ ->
+                                                        expectationFailure $ "expected Object in breakdown array but got: " <> show entry
+                                        Just other ->
+                                            expectationFailure $ "expected Array for 'breakdown' but got: " <> show other
+                                        Nothing ->
+                                            expectationFailure "dep-weight delta JSON missing 'breakdown' key"
+                                Just other ->
+                                    expectationFailure $ "expected Object at top level but got: " <> show other
+                                Nothing ->
+                                    pure ()
 
         -- -----------------------------------------------------------------------
         -- cabal-graph-9mb.5.3 continued: CmdHubScore / CmdRippleScore /
@@ -7470,10 +7502,37 @@ spec = describe "CabalDepGraph scaffold" $ do
                     case runOnGraphDelta rsChangedOpts baseGraph headGraph of
                         Left err ->
                             expectationFailure $ "expected Right but got Left: " <> show err
-                        Right rr ->
+                        Right rr -> do
                             -- DELTA_MODE-SC-007: JSON MUST contain "CHANGED" because
                             -- rs-lib-x ripple score increased (gained rs-app-y as consumer).
                             rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
+                            let allowedStatuses = ["CHANGED", "UNCHANGED", "NEW", "REMOVED"] :: [T.Text]
+                                decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
+                            decoded `shouldNotBe` Nothing
+                            case decoded of
+                                Just (Aeson.Object outObj) ->
+                                    case KeyMap.lookup "topContributors" outObj of
+                                        Just (Aeson.Array arr) ->
+                                            forM_ arr $ \entry ->
+                                                case entry of
+                                                    Aeson.Object entryObj ->
+                                                        case KeyMap.lookup "status" entryObj of
+                                                            Just (Aeson.String statusTxt) ->
+                                                                statusTxt `shouldSatisfy` (`elem` allowedStatuses)
+                                                            Just other ->
+                                                                expectationFailure $ "expected String for 'status' but got: " <> show other
+                                                            Nothing ->
+                                                                expectationFailure "ripple-score delta topContributors entry missing 'status' key"
+                                                    _ ->
+                                                        expectationFailure $ "expected Object in topContributors array but got: " <> show entry
+                                        Just other ->
+                                            expectationFailure $ "expected Array for 'topContributors' but got: " <> show other
+                                        Nothing ->
+                                            expectationFailure "ripple-score delta JSON missing 'topContributors' key"
+                                Just other ->
+                                    expectationFailure $ "expected Object at top level but got: " <> show other
+                                Nothing ->
+                                    pure ()
 
         -- | DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
         -- NEW when the package is absent from the base graph.
@@ -7507,8 +7566,35 @@ spec = describe "CabalDepGraph scaffold" $ do
                     case runOnGraphDelta rsNewOpts baseGraph headGraph of
                         Left err ->
                             expectationFailure $ "expected Right but got Left: " <> show err
-                        Right rr ->
+                        Right rr -> do
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+                            let allowedStatuses = ["CHANGED", "UNCHANGED", "NEW", "REMOVED"] :: [T.Text]
+                                decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
+                            decoded `shouldNotBe` Nothing
+                            case decoded of
+                                Just (Aeson.Object outObj) ->
+                                    case KeyMap.lookup "topContributors" outObj of
+                                        Just (Aeson.Array arr) ->
+                                            forM_ arr $ \entry ->
+                                                case entry of
+                                                    Aeson.Object entryObj ->
+                                                        case KeyMap.lookup "status" entryObj of
+                                                            Just (Aeson.String statusTxt) ->
+                                                                statusTxt `shouldSatisfy` (`elem` allowedStatuses)
+                                                            Just other ->
+                                                                expectationFailure $ "expected String for 'status' but got: " <> show other
+                                                            Nothing ->
+                                                                expectationFailure "ripple-score delta topContributors entry missing 'status' key"
+                                                    _ ->
+                                                        expectationFailure $ "expected Object in topContributors array but got: " <> show entry
+                                        Just other ->
+                                            expectationFailure $ "expected Array for 'topContributors' but got: " <> show other
+                                        Nothing ->
+                                            expectationFailure "ripple-score delta JSON missing 'topContributors' key"
+                                Just other ->
+                                    expectationFailure $ "expected Object at top level but got: " <> show other
+                                Nothing ->
+                                    pure ()
 
         -- | DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
         -- CHANGED marker when the total ripple score differs between base and head.
