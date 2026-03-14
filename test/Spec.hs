@@ -5505,6 +5505,25 @@ spec = describe "CabalDepGraph scaffold" $ do
               headReport = mkReport 310 125 89    -- core-types: 300 -> 310, increase = exactly 10
           checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
 
+        -- | OUTPUT_MODES-FR-006: "WHEN --lint --max-depth=3 and graph depth is 4 THEN
+        -- checkLint emits a graph-depth violation for the sentinel 'graph' package"
+        -- RED: checkLint only checks lcMaxRippleScore; lcMaxDepth is silently ignored.
+        it "OUTPUT_MODES-FR-006: checkLint reports graph-depth violation when rsGraphDepth exceeds max-depth" $ do
+          let cfg    = LintConfig Nothing Nothing (Just 3) Nothing
+              -- mkReport 400 350 120 produces ReportSummary with rsGraphDepth = 4
+              report = mkReport 400 350 120
+          checkLint cfg report
+            `shouldBe` [LintViolation (mkPackageName "graph") "graph-depth" 4 3]
+
+        -- | OUTPUT_MODES-EDGE-002: "WHEN --lint is provided with only --max-dep-weight
+        -- (an unsupported ripple-report threshold) THEN validateLintConfig rejects the
+        -- config because no ripple-report threshold is configured"
+        -- RED: validateLintConfig accepts any config with at least one Just field,
+        -- so LintConfig Nothing (Just 7) Nothing Nothing currently returns Right.
+        it "OUTPUT_MODES-EDGE-002: validateLintConfig rejects dep-weight-only config for ripple-report lint checker" $
+          validateLintConfig (LintConfig Nothing (Just 7) Nothing Nothing)
+            `shouldBe` Left LintWithoutThresholds
+
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
 Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
