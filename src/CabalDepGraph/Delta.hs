@@ -31,6 +31,7 @@ type Edge = (PackageName, PackageName)
   * 'Unchanged' — package exists in both the base and head graphs
 
 DELTA_MODE-SC-007 / DELTA_MODE-SC-008
+DELTA_MODE-FR-005: Provides core diff capability for package-level annotations
 -}
 packageAnnotations :: DepGraph -> DepGraph -> Map PackageName DeltaAnnotation
 packageAnnotations base hd =
@@ -88,6 +89,7 @@ Returns @Left err@ when the metric function fails on either graph revision
 (e.g. 'UnknownPackage' if the package does not exist in that revision).
 
 DELTA_MODE-SC-009
+DELTA_MODE-FR-005: Computes metric deltas for package-level diff analysis
 -}
 metricDeltaFor ::
     PackageName ->
