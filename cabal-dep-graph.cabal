@@ -22,6 +22,7 @@ library
   hs-source-dirs:  src
   exposed-modules:
     CabalDepGraph
+    CabalDepGraph.App
     CabalDepGraph.Build
     CabalDepGraph.CabalParser
     CabalDepGraph.Cli
@@ -73,7 +74,9 @@ test-suite cabal-dep-graph-test
   type:           exitcode-stdio-1.0
   hs-source-dirs: test
   main-is:        Spec.hs
-  other-modules:  CabalDepGraph.Git.Mock
+  other-modules:
+    Acceptance.RealRepoSpec
+    CabalDepGraph.Git.Mock
   build-depends:
     , aeson           >=2.0  && <3
     , base            >=4.17 && <5
@@ -85,6 +88,7 @@ test-suite cabal-dep-graph-test
     , hspec           >=2.11 && <3
     , process         >=1.6  && <2
     , QuickCheck      >=2.14 && <3
+    , temporary       >=1.3  && <2
     , text            >=1.2  && <3
     , time            >=1.11 && <2
 

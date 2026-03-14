@@ -134,17 +134,21 @@ import System.Process (readProcess)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck qualified as QC
+import Acceptance.RealRepoSpec qualified as RealRepoSpec
 import Prelude hiding (readFile)
 
 main :: IO ()
 main = hspec spec
 
 spec :: Spec
-spec = describe "CabalDepGraph scaffold" $ do
-    -- \| GRAPH_CONSTRUCTION-NFR-002: "The system SHALL include criterion benchmarks..."
-    -- \| tasks.md 1.1: scaffold library+exe+test+bench
-    it "scaffold is ready" $
-        scaffoldReady `shouldBe` True
+spec = do
+    -- | cabal-graph-9mb.4.5: acceptance e2e tests with real git repos
+    RealRepoSpec.spec
+    describe "CabalDepGraph scaffold" $ do
+        -- \| GRAPH_CONSTRUCTION-NFR-002: "The system SHALL include criterion benchmarks..."
+        -- \| tasks.md 1.1: scaffold library+exe+test+bench
+        it "scaffold is ready" $
+            scaffoldReady `shouldBe` True
 
     -- \| GRAPH_CONSTRUCTION-SC-006: well-formed cabal files parse
     -- \| GRAPH_CONSTRUCTION-SC-008/009/010: conditional + test-suite deps
