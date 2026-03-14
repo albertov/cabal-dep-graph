@@ -18,6 +18,7 @@ module CabalDepGraph.Output.Json (
 
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
 import CabalDepGraph.Graph (unDepGraph)
+import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepthResult (..),
@@ -41,7 +42,7 @@ import Data.Aeson (Value (..), object, toJSON, (.=))
 import Data.Aeson.Key (fromText)
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.List (sort, sortOn)
-import Data.List.NonEmpty (NonEmpty (..), toList)
+import Data.List.NonEmpty (toList)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (pack)
@@ -213,33 +214,18 @@ Schema:
    [{ "path": [String], "annotation": "NEW" | "REMOVED" | "UNCHANGED" }] }@
 
 WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
-
-STUB: implementation not yet provided; always emits all head paths as
-\"UNCHANGED\".  Tests will fail because head-only paths must be \"NEW\".
 -}
 renderWhyDependsDeltaResult :: Delta WhyDependsResult -> Value
 renderWhyDependsDeltaResult delta =
-    -- STUB: ignore base, emit all head paths as UNCHANGED.
-    let headResult = deltaHead delta
-        annotatedPaths =
-            [ WhyDependsPath
-                { wdpNodes = toNonEmpty rawPath
-                , wdpAnnotation = WhyPathUnchanged
-                }
-            | rawPath <- wdPaths headResult
-            , not (null rawPath)
-            ]
+    let baseResult = deltaBase delta
+        headResult = deltaHead delta
+        annotated = annotateWhyDependsDeltaPaths baseResult headResult
      in object
             [ "source" .= unPackageName (wdSource headResult)
             , "target" .= unPackageName (wdTarget headResult)
-            , "annotatedPaths" .= map renderAnnotatedPath annotatedPaths
+            , "annotatedPaths" .= map renderAnnotatedPath annotated
             ]
   where
-    -- Safe: only called when rawPath is non-empty (guarded above).
-    toNonEmpty :: [a] -> NonEmpty a
-    toNonEmpty [] = error "renderWhyDependsDeltaResult.toNonEmpty: impossible empty"
-    toNonEmpty (x : xs) = x :| xs
-
     renderAnnotatedPath :: WhyDependsPath -> Value
     renderAnnotatedPath wp =
         object

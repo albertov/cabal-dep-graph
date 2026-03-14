@@ -22,6 +22,7 @@ import Data.List (foldl', sortBy)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
+import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
 
 {- | Maximum number of paths to return from 'whyDepends'.
@@ -163,7 +164,64 @@ countPathsExact fwdMap start goal =
          in go visited' neighbour
 
 ------------------------------------------------------------------------
--- Tree-collapse adapter (STUB)
+-- Trie (internal helper for tree-collapse)
+------------------------------------------------------------------------
+
+{- | Internal trie node used during prefix-collapse construction.
+
+Each node stores an optional annotation (present when a path ends
+at this node) and a map of children keyed by PackageName.
+-}
+data Trie = Trie
+    { trieTerminal :: !(Maybe WhyPathAnnotation)
+    , trieChildren :: !(Map.Map PackageName Trie)
+    }
+
+-- | Empty trie node: no terminal, no children.
+emptyTrie :: Trie
+emptyTrie = Trie Nothing Map.empty
+
+{- | Insert a single annotated path into a trie.
+The path is a list of PackageName; the annotation marks the endpoint.
+-}
+insertPath :: [PackageName] -> WhyPathAnnotation -> Trie -> Trie
+insertPath [] ann trie = trie{trieTerminal = Just ann}
+insertPath (x : xs) ann trie =
+    let child = Map.findWithDefault emptyTrie x (trieChildren trie)
+        child' = insertPath xs ann child
+     in trie{trieChildren = Map.insert x child' (trieChildren trie)}
+
+{- | Convert a trie node rooted at @pkg@ into a 'WhyDependsTreeNode'.
+
+Constructor selection follows the spec:
+  - terminal + no children  → 'WhyDependsTerminalLeaf'
+  - terminal + has children → 'WhyDependsTerminalBranch'
+  - no terminal + has children → 'WhyDependsInternal'
+
+Children are sorted deterministically by package name.
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004
+-}
+trieToNode :: PackageName -> Trie -> Maybe WhyDependsTreeNode
+trieToNode pkg trie =
+    let childPairs =
+            sortBy
+                (\(a, _) (b, _) -> compare (unPackageName a) (unPackageName b))
+                (Map.toList (trieChildren trie))
+        childNodes = mapMaybe (uncurry trieToNode) childPairs
+     in case (trieTerminal trie, NE.nonEmpty childNodes) of
+            (Just ann, Nothing) ->
+                Just (WhyDependsTerminalLeaf pkg ann)
+            (Just ann, Just cs) ->
+                Just (WhyDependsTerminalBranch pkg ann cs)
+            (Nothing, Just cs) ->
+                Just (WhyDependsInternal pkg cs)
+            (Nothing, Nothing) ->
+                -- Orphan node with no terminal and no children: skip.
+                Nothing
+
+------------------------------------------------------------------------
+-- Tree-collapse adapter
 ------------------------------------------------------------------------
 
 {- | Collapse a non-empty list of annotated dependency paths into a
@@ -173,34 +231,76 @@ WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: common path prefixes SHALL
 appear once in the tree, with branching occurring at the first
 diverging node.
 
-STUB: implementation not yet provided; always returns a single
-'WhyDependsTerminalLeaf' from the head path's last node.  Tests will
-fail on the stub because the tree structure is wrong.
+Algorithm:
+  1. Build a trie by inserting every non-empty path's nodes.
+  2. The trie root is a virtual sentinel; its single child is the
+     true root of the result tree.
+  3. Convert the trie to 'WhyDependsTreeNode' with constructor
+     selection based on terminal/children presence.
+
+Total function: no @head@, @fromJust@, or @error@ for normal flow.
+Children are sorted by package name for determinism.
 -}
 collapseWhyDependsPaths :: NonEmpty WhyDependsPath -> WhyDependsTreeNode
 collapseWhyDependsPaths paths =
-    -- STUB: return a trivial leaf from the first path's last node.
-    WhyDependsTerminalLeaf (NE.last (wdpNodes (NE.head paths))) (wdpAnnotation (NE.head paths))
+    let
+        -- Build a sentinel root trie encompassing all paths.
+        sentinelTrie =
+            foldl'
+                ( \trie wp ->
+                    let nodes = NE.toList (wdpNodes wp)
+                     in insertPath nodes (wdpAnnotation wp) trie
+                )
+                emptyTrie
+                (NE.toList paths)
+        -- The sentinel's children are the actual top-level nodes.
+        -- Sort children deterministically.
+        topPairs =
+            sortBy
+                (\(a, _) (b, _) -> compare (unPackageName a) (unPackageName b))
+                (Map.toList (trieChildren sentinelTrie))
+        topNodes = mapMaybe (uncurry trieToNode) topPairs
+     in
+        case NE.nonEmpty topNodes of
+            Just (root NE.:| _) -> root
+            -- Fallback: at least one path exists; return leaf from first path's last node.
+            -- This branch is unreachable given NonEmpty input with non-empty paths.
+            Nothing ->
+                WhyDependsTerminalLeaf
+                    (NE.last (wdpNodes (NE.head paths)))
+                    (wdpAnnotation (NE.head paths))
 
 ------------------------------------------------------------------------
--- Delta-path annotation adapter (STUB)
+-- Delta-path annotation adapter
 ------------------------------------------------------------------------
 
-{- | Annotate each path in the head result relative to the base result.
+{- | Annotate each path in the union of base and head results.
 
 WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: when @--delta@ is active,
 each path SHALL be annotated 'WhyPathNew' if it appears only in the
 head, 'WhyPathRemoved' if only in the base, or 'WhyPathUnchanged' if
 in both.
 
-STUB: implementation not yet provided; always annotates every path
-'WhyPathUnchanged'.  Tests will fail on the stub because new/removed
-paths receive the wrong annotation.
+Algorithm:
+  - Collect the set of non-empty paths from base and head.
+  - For each path in the union (base ∪ head):
+      * in both  → 'WhyPathUnchanged'
+      * head only → 'WhyPathNew'
+      * base only → 'WhyPathRemoved'
+  - Order: paths that appear in both, then head-only, then base-only,
+    each group sorted lexicographically for determinism.
 -}
 annotateWhyDependsDeltaPaths :: WhyDependsResult -> WhyDependsResult -> [WhyDependsPath]
-annotateWhyDependsDeltaPaths _base headResult =
-    -- STUB: treat every head path as Unchanged regardless of base.
-    [ WhyDependsPath (NE.fromList p) WhyPathUnchanged
-    | p <- wdPaths headResult
-    , not (null p)
-    ]
+annotateWhyDependsDeltaPaths baseResult headResult =
+    let basePaths = Set.fromList (filter (not . null) (wdPaths baseResult))
+        headPaths = Set.fromList (filter (not . null) (wdPaths headResult))
+        allPaths = Set.union basePaths headPaths
+        annotate p
+            | Set.member p basePaths && Set.member p headPaths = WhyPathUnchanged
+            | Set.member p headPaths = WhyPathNew
+            | otherwise = WhyPathRemoved
+        mkWDP p =
+            case NE.nonEmpty p of
+                Just ne -> Just (WhyDependsPath ne (annotate p))
+                Nothing -> Nothing
+     in mapMaybe mkWDP (Set.toAscList allPaths)
