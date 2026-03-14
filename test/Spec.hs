@@ -4,7 +4,7 @@ import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
-import CabalDepGraph.Delta (Edge, edgeAnnotations, metricDeltaFor, packageAnnotations, resolveDeltaRange)
+import CabalDepGraph.Delta (metricDeltaFor, packageAnnotations, resolveDeltaRange)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
@@ -3977,9 +3977,9 @@ spec = describe "CabalDepGraph scaffold" $ do
                         `shouldBe` Just (ExplicitRange (mkRev "v1.0") (mkRev "v2.0"))
                 Left _ -> expectationFailure "expected Right"
 
-        -- \| DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange form
+        -- \| DELTA_MODE-SC-005: --delta=main~30..main parses as ExplicitRange form
         -- STUB: parseCliArgs always returns Left → fails.
-        it "DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange" $ do
+        it "DELTA_MODE-SC-005: --delta=main~30..main parses as ExplicitRange" $ do
             let result = parseCliArgs ["ripple-report", "--delta=main~30..main"]
             result `shouldSatisfy` isRight
             case result of
