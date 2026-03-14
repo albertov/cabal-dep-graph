@@ -28,6 +28,9 @@ module CabalDepGraph.Runner (
 
     -- * Evolution dispatch (stub)
     runEvolutionCommand,
+
+    -- * Evolution JSON rendering (exported for testing)
+    renderEvolutionJson,
 ) where
 
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
@@ -1196,9 +1199,17 @@ Produces @{"timeSeries": [...]}@ where each element contains:
   * @"date"@ – the commit timestamp as an ISO-8601 string.
   * Zero or more numeric metric fields extracted from the point value.
 
-Numeric fields are extracted by decoding the value text as JSON and collecting
-all leaf 'Number' values from the resulting object (flattened by key name).
-For ABSENT and REMOVED states, no metric fields are included.
+Numeric fields are extracted by decoding the value text as JSON:
+
+  * Object roots: each leaf @Number@ field is preserved under its own key.
+    If the object also contains nested arrays, their numbers are collected
+    into a @"metrics"@ array to avoid duplicate-key collisions.
+  * Array roots: all @Number@ values in the array (including those nested in
+    objects or sub-arrays within the array) are encoded as a single
+    @"metrics": [<numbers>]@ field, preventing duplicate-key collisions.
+  * Bare number root: encoded as @"metric": <number>@.
+
+For ABSENT and REMOVED states no metric fields are included.
 -}
 renderEvolutionJson :: [EvolutionPoint (EvolutionValue Text)] -> Text
 renderEvolutionJson pts =
@@ -1216,46 +1227,62 @@ renderEvolutionJson pts =
             metricFields = maybe [] extractNumericFields (evValue ev)
          in object (baseFields <> metricFields)
 
-    -- \| Decode the value text as JSON and collect all leaf Number values,
-    -- using the key name of each field (last segment for nested values).
-    -- Array roots and nested arrays are traversed recursively; each element
-    -- is treated as an independent value subtree (object, number, or array).
+    -- \| Decode the value text as JSON and produce collision-free metric fields.
+    --
+    -- * Object root → keyed numbers from object fields; any numbers derived
+    --   from nested arrays are aggregated into a single @"metrics"@ array if
+    --   non-empty, avoiding duplicate-key collisions.
+    -- * Array root → all numbers gathered into a single @"metrics"@ array.
+    -- * Bare number root → single @("metric", n)@ pair.
     extractNumericFields :: Text -> [(Aeson.Key, Aeson.Value)]
     extractNumericFields txt =
         case Aeson.decode (TLE.encodeUtf8 (TL.fromStrict txt)) of
             Nothing -> []
-            Just (Aeson.Object km) -> collectNumbers km
+            Just (Aeson.Object km) ->
+                let (keyedNums, arrayNums) = collectFromObject km
+                    metricsField
+                        | null arrayNums = []
+                        | otherwise = [("metrics", toJSON arrayNums)]
+                 in keyedNums <> metricsField
             Just n@(Aeson.Number _) -> [("metric", n)]
-            Just (Aeson.Array arr) -> collectNumbersArray arr
+            Just (Aeson.Array arr) ->
+                let nums = gatherNumbers (Aeson.Array arr)
+                 in [("metrics", toJSON nums) | not (null nums)]
             Just _ -> []
 
-    -- \| Collect numeric leaf pairs from an object KeyMap, recursing into
-    -- nested objects and arrays.
-    collectNumbers :: AesonKM.KeyMap Aeson.Value -> [(Aeson.Key, Aeson.Value)]
-    collectNumbers km =
-        [ (k, n)
-        | (k, n@(Aeson.Number _)) <- AesonKM.toList km
-        ]
-            <> concatMap
-                ( \(_, v) -> case v of
-                    Aeson.Object nested -> collectNumbers nested
-                    Aeson.Array arr -> collectNumbersArray arr
-                    _ -> []
-                )
-                (AesonKM.toList km)
+    -- \| Collect numeric leaf pairs from an object KeyMap.
+    -- Returns @(keyedPairs, arrayNumbers)@ where:
+    --   * @keyedPairs@ – direct @Number@ fields under their own keys.
+    --   * @arrayNumbers@ – numbers harvested from nested arrays (to be
+    --     aggregated by the caller into a single @"metrics"@ array).
+    collectFromObject
+        :: AesonKM.KeyMap Aeson.Value
+        -> ([(Aeson.Key, Aeson.Value)], [Aeson.Value])
+    collectFromObject km =
+        let directNums =
+                [ (k, n)
+                | (k, n@(Aeson.Number _)) <- AesonKM.toList km
+                ]
+            (nestedKeyed, nestedArr) =
+                mconcat
+                    [ case v of
+                        Aeson.Object nested -> collectFromObject nested
+                        Aeson.Array arr -> ([], gatherNumbers (Aeson.Array arr))
+                        _ -> ([], [])
+                    | (_, v) <- AesonKM.toList km
+                    ]
+         in (directNums <> nestedKeyed, nestedArr)
 
-    -- \| Collect numeric leaf pairs from an array, recursing into each element.
-    -- Bare numbers in the array are emitted with key "metric"; objects and
-    -- nested arrays are traversed recursively.
-    collectNumbersArray :: Aeson.Array -> [(Aeson.Key, Aeson.Value)]
-    collectNumbersArray arr =
-        concatMap collectValue (toList arr)
-
-    collectValue :: Aeson.Value -> [(Aeson.Key, Aeson.Value)]
-    collectValue n@(Aeson.Number _) = [("metric", n)]
-    collectValue (Aeson.Object km) = collectNumbers km
-    collectValue (Aeson.Array nested) = collectNumbersArray nested
-    collectValue _ = []
+    -- \| Recursively gather all 'Number' values from an arbitrary JSON value.
+    -- Used to collect numbers from array roots and nested arrays without
+    -- producing duplicate keys.
+    gatherNumbers :: Aeson.Value -> [Aeson.Value]
+    gatherNumbers n@(Aeson.Number _) = [n]
+    gatherNumbers (Aeson.Object km) =
+        concatMap (gatherNumbers . snd) (AesonKM.toList km)
+    gatherNumbers (Aeson.Array arr) =
+        concatMap gatherNumbers (toList arr)
+    gatherNumbers _ = []
 
 -- | Build the dependency graph at a given revision in IO.
 buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)

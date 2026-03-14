@@ -53,7 +53,7 @@ import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths, whyDepends)
-import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph, runOnGraphDelta)
+import CabalDepGraph.Runner (RunResult (..), renderEvolutionJson, runEvolutionCommand, runOnGraph, runOnGraphDelta)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -84,6 +84,8 @@ import CabalDepGraph.Types (
     DeltaRange (..),
     EvolutionPoint (..),
     EvolutionRange (..),
+    EvolutionState (..),
+    EvolutionValue (..),
     LintConfig (..),
     LintViolation (..),
     PackageInfo (..),
@@ -110,6 +112,7 @@ import Data.ByteString.Char8 qualified as BC8
 import Data.ByteString.Lazy qualified as BL
 import Data.ByteString.Lazy.Char8 qualified as BLC8
 import Data.Either (isLeft, isRight)
+import Data.Foldable (toList)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, isSuffixOf, sort, sortBy)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -2223,6 +2226,64 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     expectationFailure $
                                         "expected JSON object at top level but got: " <> show val
                     -- EVOLUTION_MODE-SC-008 negative: output must NOT be plain <sha> <STATE> lines
+
+        -- | cabal-graph-9mb.10.4: array-derived metric values must not be dropped
+        -- due to duplicate "metric" key collisions.
+        -- When the metric value is a JSON array of numbers (e.g. "[10,20,30]"),
+        -- the renderer MUST retain ALL values — not just the last one — by
+        -- encoding them as "metrics": [10,20,30] rather than repeating
+        -- ("metric", 10), ("metric", 20), ("metric", 30) which Aeson collapses.
+        it "cabal-graph-9mb.10.4: array-derived metric values are encoded without duplicate-key collision" $ do
+            let mkFakeSHA t = case mkCommitSHA t of
+                    Right s -> s
+                    Left e -> error $ "bad sha: " <> e
+                fakePt =
+                    EvolutionPoint
+                        { epCommit = mkFakeSHA "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                        , epDate = UTCTime (fromGregorian 2025 8 1) 0
+                        , epValue =
+                            EvolutionValue
+                                { evState = EvolutionPresent
+                                , evValue = Just "[10,20,30]"
+                                }
+                        }
+                rendered =
+                    Aeson.decode (BLC8.pack (T.unpack (renderEvolutionJson [fakePt])))
+                        :: Maybe Aeson.Value
+            case rendered of
+                Nothing ->
+                    expectationFailure "renderEvolutionJson produced invalid JSON"
+                Just (Aeson.Object top) ->
+                    case KeyMap.lookup "timeSeries" top of
+                        Just (Aeson.Array tsArr) -> do
+                            length tsArr `shouldBe` 1
+                            case toList tsArr of
+                                [Aeson.Object elemObj] ->
+                                    -- "metrics" must be an array retaining ALL three values.
+                                    case KeyMap.lookup "metrics" elemObj of
+                                        Just (Aeson.Array metricsArr) -> do
+                                            length metricsArr `shouldBe` 3
+                                            let nums = [n | Aeson.Number n <- toList metricsArr]
+                                            length nums `shouldBe` 3
+                                            -- All three original values must be present.
+                                            Set.fromList (map (\n -> round n :: Int) nums)
+                                                `shouldBe` Set.fromList [10, 20, 30]
+                                        Just other ->
+                                            expectationFailure $
+                                                "expected Array for 'metrics' but got: " <> show other
+                                        Nothing ->
+                                            expectationFailure $
+                                                "no 'metrics' key in element — duplicate-key collision dropped values. Keys: "
+                                                    <> show (KeyMap.keys elemObj)
+                                other ->
+                                    expectationFailure $
+                                        "unexpected timeSeries element: " <> show other
+                        other ->
+                            expectationFailure $
+                                "unexpected timeSeries shape: " <> show other
+                Just other ->
+                    expectationFailure $
+                        "expected top-level Object but got: " <> show other
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
