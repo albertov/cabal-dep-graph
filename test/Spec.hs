@@ -2131,6 +2131,52 @@ spec = describe "CabalDepGraph scaffold" $ do
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show other
 
+        -- | DEP_WEIGHT-FR-001 / DEP_WEIGHT-EDGE-002: shared-transitive diamond closure.
+        -- Diamond topology: root(1) → left(4), right(6); left → core(20); right → core(20).
+        -- Transitive closure of root = {root, left, right, core}.
+        -- Core is reachable via BOTH left and right but must be counted ONCE.
+        -- Expected: total = 1+4+6+20 = 31, depCount = 4.
+        -- STUB: error "depWeight: not implemented" → exception → fails.
+        it "DEP_WEIGHT-FR-001+EDGE-002: diamond closure counts shared node once (total=31, depCount=4)" $
+            -- DEP_WEIGHT-FR-001: self included; DEP_WEIGHT-EDGE-002: shared transitive dep counted once
+            let piCore  = mkPIw "core"  20 []
+                piLeft  = mkPIw "left"   4 ["core"]
+                piRight = mkPIw "right"  6 ["core"]
+                piRoot  = mkPIw "root"   1 ["left", "right"]
+                diamondPkgs = [piCore, piLeft, piRight, piRoot]
+             in case buildGraph diamondPkgs of
+                    Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                    Right g ->
+                        case depWeight g (mkPackageName "root") of
+                            Left err ->
+                                expectationFailure $
+                                    "expected Right but got Left: " <> show err
+                            Right result -> do
+                                -- DEP_WEIGHT-FR-001: total = 1+4+6+20 = 31 (core counted once)
+                                unModuleCount (dwTotalWeight result) `shouldBe` 31
+                                -- DEP_WEIGHT-FR-001: depCount = 4 (root+left+right+core)
+                                dwDependencyCount result `shouldBe` 4
+
+        -- | DEP_WEIGHT-FR-002 / DEP_WEIGHT-EDGE-002: unknown package on empty graph.
+        -- buildGraph [] produces a valid empty graph; querying "unknown" in it must
+        -- return Left (UnknownPackage pkg _) where pkg == "unknown".
+        -- STUB: error "depWeight: not implemented" → exception → fails.
+        it "DEP_WEIGHT-EDGE-002: unknown package on empty graph returns Left UnknownPackage with queried pkg" $
+            -- DEP_WEIGHT-EDGE-002: package absent from graph → UnknownPackage error
+            case buildGraph [] of
+                Left err -> expectationFailure $ "buildGraph [] failed: " <> show err
+                Right g ->
+                    case depWeight g (mkPackageName "unknown") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg _) ->
+                            -- DEP_WEIGHT-EDGE-002: error must carry the queried package name
+                            pkg `shouldBe` mkPackageName "unknown"
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
+
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.Json RED tests
     -- -----------------------------------------------------------------------
