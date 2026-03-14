@@ -7194,6 +7194,122 @@ spec = describe "CabalDepGraph scaffold" $ do
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
+        -- | DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta Terminal
+        -- output includes per-item NEW and REMOVED annotations for individual
+        -- package rows.
+        --
+        -- Current implementation: renders the whole report without per-row delta
+        -- markers in terminal output.  This test FAILS against the current code.
+        it "DELTA_MODE-FR-005/SC-007/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report Terminal includes per-item NEW and REMOVED markers" $ do
+            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
+            -- | DELTA_MODE-SC-007: "a head-only row = NEW" | spec
+            -- | DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
+            --
+            -- Base graph: rr-term-old-lib + rr-term-shared-lib (rr-term-old-lib removed in head).
+            -- Head graph: rr-term-new-lib + rr-term-shared-lib (rr-term-new-lib is brand new).
+            -- Expected terminal output contains "NEW" (for rr-term-new-lib row) and
+            -- "REMOVED" (for rr-term-old-lib row).
+            -- Current implementation emits no per-row markers -> FAILS both assertions.
+            let pkgRrTermOldLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-term-old-lib")
+                        "rr-term-old-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgRrTermSharedLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-term-shared-lib")
+                        "rr-term-shared-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgRrTermNewLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-term-new-lib")
+                        "rr-term-new-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                rrTerminalDeltaOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Nothing
+                        }
+            case ( buildGraph [pkgRrTermOldLib, pkgRrTermSharedLib]
+                 , buildGraph [pkgRrTermNewLib, pkgRrTermSharedLib]
+                 ) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rrTerminalDeltaOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr -> do
+                            -- DELTA_MODE-SC-007: rr-term-new-lib is head-only -> terminal row must contain NEW.
+                            -- DELTA_MODE-SC-008: rr-term-old-lib is base-only -> terminal row must contain REMOVED.
+                            -- Current implementation has no per-row markers -> FAILS both.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
+        -- | DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta HTML
+        -- output includes per-item NEW and REMOVED annotations for individual
+        -- package rows.
+        --
+        -- Current implementation: renders the whole report without per-row delta
+        -- markers in HTML output.  This test FAILS against the current code.
+        it "DELTA_MODE-FR-005/SC-007/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report Html includes per-item NEW and REMOVED markers" $ do
+            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
+            -- | DELTA_MODE-SC-007: "a head-only row = NEW" | spec
+            -- | DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
+            --
+            -- Base graph: rr-html-old-lib + rr-html-shared-lib (rr-html-old-lib removed in head).
+            -- Head graph: rr-html-new-lib + rr-html-shared-lib (rr-html-new-lib is brand new).
+            -- Expected HTML output contains "NEW" (for rr-html-new-lib row) and
+            -- "REMOVED" (for rr-html-old-lib row).
+            -- Current implementation emits no per-row markers -> FAILS both assertions.
+            let pkgRrHtmlOldLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-html-old-lib")
+                        "rr-html-old-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgRrHtmlSharedLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-html-shared-lib")
+                        "rr-html-shared-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgRrHtmlNewLib =
+                    mkPackageInfo
+                        (mkPackageName "rr-html-new-lib")
+                        "rr-html-new-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                rrHtmlDeltaOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Html
+                        , cliLint = Nothing
+                        }
+            case ( buildGraph [pkgRrHtmlOldLib, pkgRrHtmlSharedLib]
+                 , buildGraph [pkgRrHtmlNewLib, pkgRrHtmlSharedLib]
+                 ) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rrHtmlDeltaOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr -> do
+                            -- DELTA_MODE-SC-007: rr-html-new-lib is head-only -> HTML row must contain NEW.
+                            -- DELTA_MODE-SC-008: rr-html-old-lib is base-only -> HTML row must contain REMOVED.
+                            -- Current implementation has no per-row markers -> FAILS both.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
         -- Note on resolveDeltaRangeIO (DELTA_MODE-FR-001 / SC-005 / SC-006):
         -- The IO variant in app/Main.hs (resolveDeltaRangeIO) mirrors the pure
         -- resolveDeltaRange in CabalDepGraph.Delta exactly, lifted to IO.
