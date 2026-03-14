@@ -2,6 +2,7 @@ module CabalDepGraph.Graph (
     -- * Graph type
     DepGraph,
     unDepGraph,
+    dgModuleCounts,
 
     -- * Construction
     buildGraph,
