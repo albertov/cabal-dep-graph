@@ -14,6 +14,9 @@ module CabalDepGraph.Output.Json (
     renderHubScoreResult,
     renderGraphBuildResult,
     renderRippleReportResult,
+    -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
+    renderDepWeightResult,
+    renderRippleScoreResult,
 ) where
 
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
@@ -21,11 +24,13 @@ import CabalDepGraph.Graph (unDepGraph)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
+    DepWeightResult (..),
     DepthResult (..),
     HubScoreResult (..),
     ReportSummary (..),
     RippleReportResult (..),
     RippleReportRow (..),
+    RippleScoreResult (..),
     WhyDependsPath (..),
     WhyDependsResult (..),
     WhyPathAnnotation (..),
@@ -237,3 +242,34 @@ renderWhyDependsDeltaResult delta =
     renderAnnotation WhyPathNew = "NEW"
     renderAnnotation WhyPathRemoved = "REMOVED"
     renderAnnotation WhyPathUnchanged = "UNCHANGED"
+
+------------------------------------------------------------------------
+-- Stub renderers (RED phase — placeholder bodies)
+------------------------------------------------------------------------
+
+{- | Render a 'DepWeightResult' as a JSON object.
+
+Schema (stub): @{ "totalWeight": Int, "package": String, "dependencyCount": Int }@
+
+DEP_WEIGHT-EDGE-002: stub placeholder — full rendering in GREEN phase.
+-}
+renderDepWeightResult :: DepWeightResult -> Value
+renderDepWeightResult r =
+    object
+        [ "package" .= unPackageName (dwPackage r)
+        , "totalWeight" .= (0 :: Int)
+        , "dependencyCount" .= (0 :: Int)
+        ]
+
+{- | Render a 'RippleScoreResult' as a JSON object.
+
+Schema (stub): @{ "package": String, "rippleScore": Int }@
+
+RIPPLE_SCORE-EDGE-001: stub placeholder — full rendering in GREEN phase.
+-}
+renderRippleScoreResult :: RippleScoreResult -> Value
+renderRippleScoreResult r =
+    object
+        [ "package" .= unPackageName (rsPackage r)
+        , "rippleScore" .= (0 :: Int)
+        ]

@@ -19,17 +19,22 @@ module CabalDepGraph.Output.Terminal (
     renderDepthTerminal,
     renderHubScoreTerminal,
     renderRippleReportTerminal,
+    -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
+    renderDepWeightTerminal,
+    renderRippleScoreTerminal,
 ) where
 
 import CabalDepGraph.Output.Types (ColorMode (..))
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
+    DepWeightResult (..),
     DepthResult (..),
     HubScoreResult (..),
     ReportSummary (..),
     RippleReportResult (..),
     RippleReportRow (..),
+    RippleScoreResult (..),
     WhyDependsPath (..),
     WhyDependsResult (..),
     WhyDependsTreeNode (..),
@@ -664,3 +669,23 @@ annotationText Color WhyPathUnchanged = "UNCHANGED"
 annotationText _ WhyPathNew = "NEW"
 annotationText _ WhyPathRemoved = "REMOVED"
 annotationText _ WhyPathUnchanged = "UNCHANGED"
+
+------------------------------------------------------------------------
+-- Stub renderers (RED phase — placeholder bodies)
+------------------------------------------------------------------------
+
+{- | Render a 'DepWeightResult' as terminal text.
+
+DEP_WEIGHT-EDGE-002: stub placeholder — full rendering in GREEN phase.
+-}
+renderDepWeightTerminal :: ColorMode -> DepWeightResult -> Text
+renderDepWeightTerminal _colorMode _result =
+    "Dep Weight: (stub)"
+
+{- | Render a 'RippleScoreResult' as terminal text.
+
+RIPPLE_SCORE-EDGE-001: stub placeholder — full rendering in GREEN phase.
+-}
+renderRippleScoreTerminal :: ColorMode -> RippleScoreResult -> Text
+renderRippleScoreTerminal _colorMode _result =
+    "Ripple Score: (stub)"

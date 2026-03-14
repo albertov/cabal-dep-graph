@@ -43,6 +43,7 @@ library
     CabalDepGraph.Query.RippleReport
     CabalDepGraph.Query.RippleScore
     CabalDepGraph.Query.WhyDepends
+    CabalDepGraph.Runner
     CabalDepGraph.Score.Types
     CabalDepGraph.Types
   build-depends:

@@ -16,6 +16,9 @@ module CabalDepGraph.Output.Html (
     renderHubScoreHtml,
     renderGraphBuildHtml,
     renderRippleReportHtml,
+    -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
+    renderDepWeightHtml,
+    renderRippleScoreHtml,
 ) where
 
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
@@ -23,11 +26,13 @@ import CabalDepGraph.Graph (unDepGraph)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
+    DepWeightResult (..),
     DepthResult (..),
     HubScoreResult (..),
     ReportSummary (..),
     RippleReportResult (..),
     RippleReportRow (..),
+    RippleScoreResult (..),
     WhyDependsPath (..),
     WhyDependsResult (..),
     WhyDependsTreeNode (..),
@@ -472,3 +477,23 @@ annotationLabel :: WhyPathAnnotation -> Text
 annotationLabel WhyPathNew = "NEW"
 annotationLabel WhyPathRemoved = "REMOVED"
 annotationLabel WhyPathUnchanged = "UNCHANGED"
+
+------------------------------------------------------------------------
+-- Stub renderers (RED phase — placeholder bodies)
+------------------------------------------------------------------------
+
+{- | Render a 'DepWeightResult' as self-contained HTML.
+
+DEP_WEIGHT-EDGE-002: stub placeholder — full rendering in GREEN phase.
+-}
+renderDepWeightHtml :: DepWeightResult -> Text
+renderDepWeightHtml _result =
+    "<html><body><p>Dep Weight (stub)</p></body></html>"
+
+{- | Render a 'RippleScoreResult' as self-contained HTML.
+
+RIPPLE_SCORE-EDGE-001: stub placeholder — full rendering in GREEN phase.
+-}
+renderRippleScoreHtml :: RippleScoreResult -> Text
+renderRippleScoreHtml _result =
+    "<html><body><p>Ripple Score (stub)</p></body></html>"

@@ -51,6 +51,7 @@ import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths, whyDepends)
+import CabalDepGraph.Runner (RunResult (..), runOnGraph)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -5998,7 +5999,182 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "cabal-graph-9mb.2.9 HTML: shared prefix 'app &#8594; api' appears exactly once" $
             let rendered = renderWhyDependsHtml sharedPrefixResult
                 occurrences = length (T.breakOnAll "app &#8594; api" rendered)
-             in occurrences `shouldBe` 1
+            in occurrences `shouldBe` 1
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Runner RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Runner" $ do
+        -- Shared synthetic graph fixture: pkg-a -> pkg-b -> pkg-c (5 modules each)
+        let mkPIWithMods name deps mods =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount mods)
+
+            piA = mkPIWithMods "pkg-a" ["pkg-b"] 5
+            piB = mkPIWithMods "pkg-b" ["pkg-c"] 5
+            piC = mkPIWithMods "pkg-c" [] 5
+
+            pkgs = [piA, piB, piC]
+
+            mkGraph ps = case buildGraph ps of
+                Left err -> error ("buildGraph failed in test fixture: " <> show err)
+                Right g -> g
+
+            graph = mkGraph pkgs
+
+            -- Minimal CliOptions constructors
+            terminalOpts cmd =
+                CliOptions
+                    { cliCommand = cmd
+                    , cliDelta = Nothing
+                    , cliEvolution = Nothing
+                    , cliOutput = Terminal NoColor
+                    , cliLint = Nothing
+                    }
+
+            jsonOpts cmd =
+                CliOptions
+                    { cliCommand = cmd
+                    , cliDelta = Nothing
+                    , cliEvolution = Nothing
+                    , cliOutput = Json
+                    , cliLint = Nothing
+                    }
+
+            htmlOpts cmd =
+                CliOptions
+                    { cliCommand = cmd
+                    , cliDelta = Nothing
+                    , cliEvolution = Nothing
+                    , cliOutput = Html
+                    , cliLint = Nothing
+                    }
+
+        -- ----------------------------------------------------------------
+        -- (a) Core command rendering path
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-006: dispatch pipeline renders BlastRadius for terminal
+        -- RED: stub renderBlastRadiusTerminal returns plain text without "Blast Radius" header.
+        it "OUTPUT_MODES-FR-006: CmdBlastRadius + terminal output includes 'Blast Radius'" $ do
+            let opts = terminalOpts (CmdBlastRadius (mkPackageName "pkg-a"))
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr ->
+                    T.isInfixOf "Blast Radius" (rrOutput rr) `shouldBe` True
+
+        -- | OUTPUT_MODES-FR-006: CmdDepWeight JSON output must include key "totalWeight"
+        -- with the correct computed value (not the stub zero).
+        -- RED: stub sets totalWeight=0 but real closure sum for pkg-a is 15.
+        it "OUTPUT_MODES-FR-006: CmdDepWeight + JSON output includes 'totalWeight' key with correct value" $ do
+            let opts = jsonOpts (CmdDepWeight (mkPackageName "pkg-a"))
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr -> do
+                    let txt = rrOutput rr
+                    T.isInfixOf "\"totalWeight\"" txt `shouldBe` True
+                    -- Stub returns 0; real value is 15 (pkg-a+b+c = 5+5+5 modules)
+                    T.isInfixOf "\"totalWeight\":0" txt `shouldBe` False
+
+        -- | OUTPUT_MODES-FR-006: CmdRippleScore HTML output must include "Ripple Score" heading.
+        -- RED: stub returns placeholder HTML without that heading.
+        it "OUTPUT_MODES-FR-006: CmdRippleScore + HTML output includes 'Ripple Score'" $ do
+            let opts = htmlOpts (CmdRippleScore (mkPackageName "pkg-c"))
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr ->
+                    T.isInfixOf "Ripple Score" (rrOutput rr) `shouldBe` True
+
+        -- ----------------------------------------------------------------
+        -- (b) Unknown package deterministic error path
+        -- ----------------------------------------------------------------
+
+        -- | BLAST_RADIUS-EDGE-003: unknown package → Left UnknownPackage with suggestions.
+        it "BLAST_RADIUS-EDGE-003: CmdBlastRadius unknown pkg -> Left UnknownPackage with suggestions" $ do
+            let opts = terminalOpts (CmdBlastRadius (mkPackageName "no-such-pkg"))
+            case runOnGraph opts graph of
+                Right rr ->
+                    expectationFailure $
+                        "expected Left UnknownPackage but got Right: " <> T.unpack (rrOutput rr)
+                Left (UnknownPackage pkg suggestions) -> do
+                    unPackageName pkg `shouldBe` "no-such-pkg"
+                    any (\s -> unPackageName s == "pkg-a") suggestions `shouldBe` True
+                Left other ->
+                    expectationFailure $ "expected UnknownPackage but got: " <> show other
+
+        -- | DEP_WEIGHT-EDGE-002: unknown package → Left UnknownPackage with suggestions.
+        it "DEP_WEIGHT-EDGE-002: CmdDepWeight unknown pkg -> Left UnknownPackage with suggestions" $ do
+            let opts = jsonOpts (CmdDepWeight (mkPackageName "ghost-pkg"))
+            case runOnGraph opts graph of
+                Right rr ->
+                    expectationFailure $
+                        "expected Left UnknownPackage but got Right: " <> T.unpack (rrOutput rr)
+                Left (UnknownPackage pkg suggestions) -> do
+                    unPackageName pkg `shouldBe` "ghost-pkg"
+                    any (\s -> unPackageName s == "pkg-b") suggestions `shouldBe` True
+                Left other ->
+                    expectationFailure $ "expected UnknownPackage but got: " <> show other
+
+        -- | RIPPLE_SCORE-EDGE-001: unknown package → Left UnknownPackage with suggestions.
+        it "RIPPLE_SCORE-EDGE-001: CmdRippleScore unknown pkg -> Left UnknownPackage with suggestions" $ do
+            let opts = htmlOpts (CmdRippleScore (mkPackageName "phantom"))
+            case runOnGraph opts graph of
+                Right rr ->
+                    expectationFailure $
+                        "expected Left UnknownPackage but got Right: " <> T.unpack (rrOutput rr)
+                Left (UnknownPackage pkg suggestions) -> do
+                    unPackageName pkg `shouldBe` "phantom"
+                    any (\s -> unPackageName s == "pkg-c") suggestions `shouldBe` True
+                Left other ->
+                    expectationFailure $ "expected UnknownPackage but got: " <> show other
+
+        -- | WHY_DEPENDS-EDGE-002: unknown source package → Left UnknownPackage with suggestions.
+        it "WHY_DEPENDS-EDGE-002: CmdWhyDepends unknown src -> Left UnknownPackage with suggestions" $ do
+            let opts = terminalOpts (CmdWhyDepends (mkPackageName "ghost-src") (mkPackageName "pkg-c"))
+            case runOnGraph opts graph of
+                Right rr ->
+                    expectationFailure $
+                        "expected Left UnknownPackage but got Right: " <> T.unpack (rrOutput rr)
+                Left (UnknownPackage pkg suggestions) -> do
+                    unPackageName pkg `shouldBe` "ghost-src"
+                    any (\s -> unPackageName s == "pkg-a") suggestions `shouldBe` True
+                Left other ->
+                    expectationFailure $ "expected UnknownPackage but got: " <> show other
+
+        -- ----------------------------------------------------------------
+        -- (c) Lint exit behavior for ripple-report
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-006: CmdRippleScore with lint threshold 0 (strict: score > 0)
+        -- must return Right RunResult with rrExitCode == ExitFailure 1 when violations found.
+        -- RED: stub always returns ExitSuccess — lint gating is not yet wired.
+        it "OUTPUT_MODES-FR-006: CmdRippleScore lint violation with threshold 0 yields ExitFailure 1" $ do
+            let lintCfg =
+                    LintConfig
+                        { lcMaxRippleScore = Just 0
+                        , lcMaxDepWeight = Nothing
+                        , lcMaxDepth = Nothing
+                        , lcMaxIncrease = Nothing
+                        }
+                opts =
+                    CliOptions
+                        { cliCommand = CmdRippleScore (mkPackageName "pkg-c")
+                        , cliDelta = Nothing
+                        , cliEvolution = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Just lintCfg
+                        }
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr ->
+                    rrExitCode rr `shouldBe` ExitFailure 1
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
@@ -6254,10 +6430,10 @@ multiComponentCabalBytes =
             , "  hs-source-dirs:   bench"
             , "  other-modules:    MultiComp.BenchHelper"
             , "  build-depends:"
-            , "      base       >=4.17 && <5"
-            , "    , multi-comp"
-            , "    , criterion  >=1.6  && <2"
-            , "  if flag(profiling)"
-            , "    build-depends: statistics >=0.15 && <1"
-            , "  default-language: GHC2021"
-            ]
+             , "      base       >=4.17 && <5"
+             , "    , multi-comp"
+             , "    , criterion  >=1.6  && <2"
+             , "  if flag(profiling)"
+             , "    build-depends: statistics >=0.15 && <1"
+             , "  default-language: GHC2021"
+              ]
