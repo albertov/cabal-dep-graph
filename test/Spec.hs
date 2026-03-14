@@ -1829,14 +1829,16 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- Package add/remove semantics — bead cabal-graph-9mb.15.5
         -- -----------------------------------------------------------------------
 
-        -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-016
-        -- When a package does not exist at commit1, appears at commit2, and is
-        -- still present at commit3, the terminal evolution output MUST contain
-        -- explicit state tokens: ABSENT at commit1, NEW at commit2, PRESENT at
-        -- commit3.  safeRunMetric currently coerces missing-package failures to
-        -- the empty string — no state token is emitted — so all three token
-        -- assertions fail at RED.
-        it "EVOLUTION_MODE-EDGE-003/SC-016: package appearing at commit2 yields ABSENT/NEW/PRESENT tokens in terminal output" $ do
+         -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-016
+         -- When a package does not exist at commit1, appears at commit2, and is
+         -- still present at commit3, the terminal evolution output MUST contain
+         -- explicit state tokens: ABSENT at commit1, NEW at commit2, PRESENT at
+         -- commit3.  safeRunMetric currently coerces missing-package failures to
+         -- the empty string — no state token is emitted — so all three token
+         -- assertions fail at RED.
+         -- Strengthened: parse per-commit lines and assert exact SHA→state mapping
+         -- plus exclusivity (sha2 must NOT be ABSENT or REMOVED in the add-case).
+        it "EVOLUTION_MODE-EDGE-003/SC-016: package appearing at commit2 yields ABSENT/NEW/PRESENT tokens in terminal output (per-line exact mapping)" $ do
             let sha1NewT = "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
                 sha2NewT = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
                 sha3NewT = "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
@@ -1920,22 +1922,40 @@ spec = describe "CabalDepGraph scaffold" $ do
                     expectationFailure $
                         "expected Right but got Left: " <> show err
                 Right txt -> do
-                    -- SC-016: before the package appears, output must be ABSENT (not empty string).
+                    -- Parse output into per-commit lines keyed by SHA prefix.
+                    -- A commit line is any line containing the 40-char SHA.
+                    let outputLines = T.lines txt
+                        lineFor sha = filter (T.isInfixOf sha) outputLines
+                        sha1Lines = lineFor sha1NewT
+                        sha2Lines = lineFor sha2NewT
+                        sha3Lines = lineFor sha3NewT
+                    -- Exact SHA→state mapping: sha1=ABSENT, sha2=NEW, sha3=PRESENT.
+                    -- SC-016: before the package appears, the commit line must contain ABSENT.
                     -- RED: safeRunMetric coerces the failure to "" — no ABSENT token emitted.
-                    T.isInfixOf (sha1NewT <> " ABSENT") txt `shouldBe` True
-                    -- SC-016: first appearance must be marked NEW.
+                    any (T.isInfixOf "ABSENT") sha1Lines `shouldBe` True
+                    -- SC-016: first appearance commit line must contain NEW.
                     -- RED: safeRunMetric emits only the blast-radius count, not NEW.
-                    T.isInfixOf (sha2NewT <> " NEW") txt `shouldBe` True
-                    -- EDGE-003: subsequent presence must be marked PRESENT.
+                    any (T.isInfixOf "NEW") sha2Lines `shouldBe` True
+                    -- EDGE-003: subsequent presence commit line must contain PRESENT.
                     -- RED: safeRunMetric emits only the blast-radius count, not PRESENT.
-                    T.isInfixOf (sha3NewT <> " PRESENT") txt `shouldBe` True
+                    any (T.isInfixOf "PRESENT") sha3Lines `shouldBe` True
+                    -- Exclusivity: sha2 (NEW commit) must NOT be labelled ABSENT or REMOVED.
+                    -- RED: current impl emits "" for the absent case, so sha2 might be absent-coded.
+                    any (T.isInfixOf "ABSENT") sha2Lines `shouldBe` False
+                    any (T.isInfixOf "REMOVED") sha2Lines `shouldBe` False
+                    -- EDGE-003 negative: absent commit line must NOT include " 0" as a count.
+                    -- Absence must not be falsely encoded as a zero numeric value.
+                    -- RED: safeRunMetric returns "" (or "0") — either way no ABSENT token.
+                    any (T.isInfixOf " 0") sha1Lines `shouldBe` False
 
-        -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-017
-        -- When a package exists at commit1, is removed at commit2, and absent at
-        -- commit3, the terminal evolution output MUST contain: PRESENT at commit1,
-        -- REMOVED at commit2, ABSENT at commit3.  safeRunMetric coerces the
-        -- post-removal failure to empty string — no state token — so all three fail.
-        it "EVOLUTION_MODE-EDGE-003/SC-017: package removed at commit2 yields PRESENT/REMOVED/ABSENT tokens in terminal output" $ do
+         -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-017
+         -- When a package exists at commit1, is removed at commit2, and absent at
+         -- commit3, the terminal evolution output MUST contain: PRESENT at commit1,
+         -- REMOVED at commit2, ABSENT at commit3.  safeRunMetric coerces the
+         -- post-removal failure to empty string — no state token — so all three fail.
+         -- Strengthened: parse per-commit lines and assert exact SHA→state mapping
+         -- plus exclusivity (sha1 in remove-case must not be ABSENT or REMOVED).
+        it "EVOLUTION_MODE-EDGE-003/SC-017: package removed at commit2 yields PRESENT/REMOVED/ABSENT tokens in terminal output (per-line exact mapping)" $ do
             let sha1RmT = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
                 sha2RmT = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
                 sha3RmT = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
@@ -2018,15 +2038,29 @@ spec = describe "CabalDepGraph scaffold" $ do
                     expectationFailure $
                         "expected Right but got Left: " <> show err
                 Right txt -> do
-                    -- EDGE-003: package present at rev1 must be PRESENT (not just a count).
+                    -- Parse output into per-commit lines keyed by SHA prefix.
+                    let outputLines = T.lines txt
+                        lineFor sha = filter (T.isInfixOf sha) outputLines
+                        sha1Lines = lineFor sha1RmT
+                        sha2Lines = lineFor sha2RmT
+                        sha3Lines = lineFor sha3RmT
+                    -- Exact SHA→state mapping: sha1=PRESENT, sha2=REMOVED, sha3=ABSENT.
+                    -- EDGE-003: package present at rev1 commit line must contain PRESENT.
                     -- RED: safeRunMetric emits only the numeric blast-radius value, not PRESENT.
-                    T.isInfixOf (sha1RmT <> " PRESENT") txt `shouldBe` True
-                    -- SC-017: first commit after removal must be marked REMOVED.
+                    any (T.isInfixOf "PRESENT") sha1Lines `shouldBe` True
+                    -- SC-017: first commit after removal commit line must contain REMOVED.
                     -- RED: safeRunMetric coerces failure to "" — no REMOVED token.
-                    T.isInfixOf (sha2RmT <> " REMOVED") txt `shouldBe` True
-                    -- SC-017: subsequent absent commits must be ABSENT.
+                    any (T.isInfixOf "REMOVED") sha2Lines `shouldBe` True
+                    -- SC-017: subsequent absent commit line must contain ABSENT.
                     -- RED: safeRunMetric coerces failure to "" — no ABSENT token.
-                    T.isInfixOf (sha3RmT <> " ABSENT") txt `shouldBe` True
+                    any (T.isInfixOf "ABSENT") sha3Lines `shouldBe` True
+                    -- Exclusivity: sha1 (PRESENT commit) must NOT be labelled ABSENT or REMOVED.
+                    any (T.isInfixOf "ABSENT") sha1Lines `shouldBe` False
+                    any (T.isInfixOf "REMOVED") sha1Lines `shouldBe` False
+                    -- EDGE-003 negative: absent commit lines must NOT include " 0" as a count.
+                    -- Absence must not be falsely encoded as a zero numeric value.
+                    -- RED: safeRunMetric returns "" (or "0") — either way no ABSENT token.
+                    any (T.isInfixOf " 0") sha3Lines `shouldBe` False
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
@@ -7841,17 +7875,26 @@ spec = describe "CabalDepGraph scaffold" $ do
                             , cliLint = Nothing
                             }
 
-                it "EVOLUTION_MODE-EDGE-003/SC-016: Html evolution rows include a data-state marker attribute" $ do
+                it "EVOLUTION_MODE-EDGE-003/SC-016: Html evolution absent rows encode lifecycle state (not a bare numeric placeholder)" $ do
                     result <- runEvolutionCommand ioOpsSt optsSt
                     case result of
                         Left err ->
                             expectationFailure $
                                 "expected Right but got Left: " <> show err
                         Right txt ->
-                            -- Every row should carry data-state="..." so browser JS can
-                            -- distinguish ABSENT/NEW/PRESENT/REMOVED states visually.
-                            -- renderEvolutionHtml emits rows with no data-state → RED failure.
-                            T.isInfixOf "data-state=" txt `shouldBe` True
+                            -- When a package is absent, the HTML output must carry some
+                            -- lifecycle state token (ABSENT, NEW, PRESENT, or REMOVED) so
+                            -- that the browser can distinguish state from numeric values.
+                            -- The spec does NOT mandate a literal data-state= attribute;
+                            -- it requires that absence is represented by an explicit state
+                            -- label, not by a bare number or empty cell.
+                            -- renderEvolutionHtml emits rows without any state token → RED.
+                            ( T.isInfixOf "ABSENT" txt
+                                || T.isInfixOf "PRESENT" txt
+                                || T.isInfixOf "REMOVED" txt
+                                || T.isInfixOf "NEW" txt
+                            )
+                                `shouldBe` True
 
                 it "EVOLUTION_MODE-EDGE-003/SC-016: Html evolution absent rows display ABSENT not empty string" $ do
                     result <- runEvolutionCommand ioOpsSt optsSt
@@ -7866,19 +7909,26 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- renders that empty string verbatim → "ABSENT" absent → RED.
                             T.isInfixOf "ABSENT" txt `shouldBe` True
 
-                it "EVOLUTION_MODE-EDGE-003: Html evolution absent values do not render as >0< (absence must not be falsely encoded as zero)" $ do
+                it "EVOLUTION_MODE-EDGE-003: Html evolution absent values do not render as >0< or as bare zero (absence must not be falsely encoded as zero)" $ do
                     result <- runEvolutionCommand ioOpsSt optsSt
                     case result of
                         Left err ->
                             expectationFailure $
                                 "expected Right but got Left: " <> show err
-                        Right txt ->
+                        Right txt -> do
                             -- Absence must not be encoded as ">0<" — the zero count of an
                             -- absent package. renderEvolutionHtml currently emits epValue
                             -- verbatim; if safeRunMetric ever returns "0" the cell would
                             -- falsely encode absence as a zero count. Either way, absence
                             -- must be "ABSENT" (tested above) and must NOT appear as ">0<".
                             T.isInfixOf ">0<" txt `shouldBe` False
+                            -- EDGE-003: absence must also not appear as a bare " 0" value
+                            -- within a cell (e.g., <td> 0</td>). The zero count of an absent
+                            -- package is semantically distinct from a measured zero — it must
+                            -- not be rendered as numeric zero in any form.
+                            -- safeRunMetric might coerce failure to "0" which renderEvolutionHtml
+                            -- would wrap in a cell as " 0", falsely encoding the absent state.
+                            T.isInfixOf "> 0<" txt `shouldBe` False
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
