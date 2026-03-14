@@ -6,6 +6,7 @@ import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
 import CabalDepGraph.Delta (metricDeltaFor, packageAnnotations, resolveDeltaRange)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
+import CabalDepGraph.Evolution (withEvolution)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
@@ -72,6 +73,7 @@ import CabalDepGraph.Types (
     DeltaAnnotation (..),
     DeltaRange (..),
     EvolutionPoint (..),
+    EvolutionRange (..),
     PackageInfo (..),
     PackageName,
     ParseError (..),
@@ -1334,6 +1336,115 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right result2 ->
                     outgoingDeps (gbrGraph result2) chainA
                         `shouldBe` Just Set.empty
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Evolution RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Evolution" $ do
+        -- Shared fixture data
+        let rev1 = mkRev "1111111111111111111111111111111111111111"
+            rev2 = mkRev "2222222222222222222222222222222222222222"
+            sha1T = "1111111111111111111111111111111111111111"
+            sha2T = "2222222222222222222222222222222222222222"
+            sha1 = case mkCommitSHA sha1T of
+                Right s -> s
+                Left e -> error $ "bad sha1: " <> e
+            sha2 = case mkCommitSHA sha2T of
+                Right s -> s
+                Left e -> error $ "bad sha2: " <> e
+            ts1 = UTCTime (fromGregorian 2024 1 1) 0
+            ts2 = UTCTime (fromGregorian 2024 1 2) 0
+
+            -- Minimal valid .cabal file bytes
+            coreBytes =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name:          evo-core"
+                        , "version:       0.1.0.0"
+                        , "build-type:    Simple"
+                        , "library"
+                        , "  build-depends: base >=4.17 && <5"
+                        , "  default-language: GHC2021"
+                        ]
+            appBytes =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name:          evo-app"
+                        , "version:       0.1.0.0"
+                        , "build-type:    Simple"
+                        , "library"
+                        , "  build-depends: base >=4.17 && <5, evo-core"
+                        , "  default-language: GHC2021"
+                        ]
+            workerBytes =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name:          evo-worker"
+                        , "version:       0.1.0.0"
+                        , "build-type:    Simple"
+                        , "library"
+                        , "  build-depends: base >=4.17 && <5, evo-core"
+                        , "  default-language: GHC2021"
+                        ]
+
+            -- rev1: 2 packages (core + app)
+            -- rev2: 3 packages (core + app + worker)
+            store =
+                Map.fromList
+                    [ ((rev1, "evo-core.cabal"), coreBytes)
+                    , ((rev1, "evo-app.cabal"), appBytes)
+                    , ((rev2, "evo-core.cabal"), coreBytes)
+                    , ((rev2, "evo-app.cabal"), appBytes)
+                    , ((rev2, "evo-worker.cabal"), workerBytes)
+                    ]
+
+            baseOps = mockGitOps store
+            range = EvolutionRange (mkRev "v1.0") (mkRev "v2.0")
+
+            -- Override logCabalCommits to return our two commits in order
+            ops =
+                baseOps
+                    { logCabalCommits = \_from _to ->
+                        Right [(sha1, ts1), (sha2, ts2)]
+                    }
+
+        -- | EVOLUTION_MODE-FR-002 / EVOLUTION_MODE-FR-003 / EVOLUTION_MODE-SC-001
+        -- ripple-report metric: one EvolutionPoint per cabal-touching commit,
+        -- values = total ripple score of the graph at that revision.
+        -- rev1 has 2 packages, rev2 has 3 → ripple totals differ.
+        -- Stub raises error "withEvolution: not implemented" → test fails.
+        it "EVOLUTION_MODE-SC-001: ripple-report metric produces one point per commit in order" $
+            let metric g = unRippleScore (rsTotalRipple (rrSummary (rippleReport g)))
+                result = withEvolution ops range metric
+            in case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right points -> do
+                    length points `shouldBe` 2
+                    map epValue points `shouldBe` [1, 2]
+
+        -- | EVOLUTION_MODE-SC-002
+        -- blast-radius metric: track evo-core's blast radius count over time.
+        -- rev1: evo-core is depended on by evo-app → blast radius = 1
+        -- rev2: evo-core is depended on by evo-app + evo-worker → blast radius = 2
+        -- Stub raises error "withEvolution: not implemented" → test fails.
+        it "EVOLUTION_MODE-SC-002: blast-radius core metric produces values over time" $
+            let corePkg = mkPackageName "evo-core"
+                metric g = case blastRadius g corePkg of
+                    Left _ -> 0
+                    Right br -> brCount br
+                result = withEvolution ops range metric
+            in case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right points -> do
+                    length points `shouldBe` 2
+                    map epValue points `shouldBe` [1, 2]
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests

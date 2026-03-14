@@ -26,6 +26,7 @@ library
     CabalDepGraph.Cli
     CabalDepGraph.Delta
     CabalDepGraph.Error
+    CabalDepGraph.Evolution
     CabalDepGraph.Git
     CabalDepGraph.Graph
     CabalDepGraph.Output.Html
