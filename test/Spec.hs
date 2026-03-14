@@ -2372,19 +2372,18 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "DEP_WEIGHT-FR-002: repeated calls produce identical ordering (stable)" $
             case buildGraph fr002Pkgs of
                 Left err -> expectationFailure $ "buildGraph failed: " <> show err
-                Right g ->
-                    case depWeight g (mkPackageName "zeta-pkg") of
+                Right g -> do
+                    -- DEP_WEIGHT-FR-002: call depWeight twice; both results must be identical
+                    let call1 = depWeight g (mkPackageName "zeta-pkg")
+                        call2 = depWeight g (mkPackageName "zeta-pkg")
+                    case sequence [call1, call2] of
                         Left err ->
                             expectationFailure $
-                                "first call failed: " <> show err
-                        Right r1 ->
-                            case depWeight g (mkPackageName "zeta-pkg") of
-                                Left err ->
-                                    expectationFailure $
-                                        "second call failed: " <> show err
-                                Right r2 ->
-                                    -- DEP_WEIGHT-FR-002: both calls must produce identical breakdown
-                                    dwBreakdown r1 `shouldBe` dwBreakdown r2
+                                "depWeight call failed: " <> show err
+                        Right [r1, r2] ->
+                            -- DEP_WEIGHT-FR-002: both calls must produce identical breakdown
+                            dwBreakdown r1 `shouldBe` dwBreakdown r2
+                        Right _ -> expectationFailure "unexpected result count"
 
         -- \| DEP_WEIGHT-EDGE-002: unknown package returns Left UnknownPackage.
         -- Querying a package not in the graph must return Left (UnknownPackage pkg _).
