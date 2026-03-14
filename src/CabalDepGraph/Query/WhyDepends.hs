@@ -223,10 +223,13 @@ topoOrder subMap nodes =
                 nodes
         -- Initial queue: zero in-degree nodes, sorted for determinism
         zeroIn = Set.fromList [n | (n, d) <- Map.toAscList inDeg, d == 0]
-     in kahn inDeg zeroIn []
+     in kahn (Set.size nodes) inDeg zeroIn []
   where
-    kahn _ queue acc | Set.null queue = Just (reverse acc)
-    kahn inDeg queue acc =
+    kahn total _ queue acc
+        | Set.null queue =
+            -- Cycle detected if not all relevant nodes were processed
+            if length acc == total then Just (reverse acc) else Nothing
+    kahn total inDeg queue acc =
         -- Pick smallest node for determinism
         let (n, queue') = Set.deleteFindMin queue
             succs = Set.toAscList (fromMaybe Set.empty (Map.lookup n subMap))
@@ -241,7 +244,7 @@ topoOrder subMap nodes =
                     (inDeg, queue')
                     succs
             acc' = n : acc
-         in kahn inDeg' queue'' acc'
+         in kahn total inDeg' queue'' acc'
 
 {- | Dynamic-programming path count on a DAG. Processes nodes in topological
 order; @dp[n]@ = number of simple paths from @n@ to @goal@ in subgraph. -}
