@@ -5463,6 +5463,48 @@ spec = describe "CabalDepGraph scaffold" $ do
           validateLintConfig (LintConfig Nothing Nothing Nothing Nothing)
             `shouldBe` Left LintWithoutThresholds
 
+        -- | OUTPUT_MODES-FR-006: Anti-hardcode – a non-core-types package (here "api" with
+        -- score 550) must be reported when it exceeds the configured threshold.
+        -- Verifies checkLint is not special-cased on "core-types".
+        -- RED: stub returns [] regardless of which package violates.
+        it "OUTPUT_MODES-FR-006: checkLint reports non-core-types violator (api scores 550 > 500)" $ do
+          let cfg    = LintConfig (Just 500) Nothing Nothing Nothing
+              -- "core-types" = 400 (under threshold), "api" = 550 (over), "util" = 120 (under)
+              report = mkReport 400 550 120
+          checkLint cfg report `shouldBe`
+            [LintViolation (mkPackageName "api") "ripple-score" 550 500]
+
+        -- | OUTPUT_MODES-FR-007: Anti-hardcode – a non-core-types package (here "util"
+        -- increasing by 30 from 80 to 110) must be reported in delta mode.
+        -- Verifies checkLintDelta is not special-cased on "core-types".
+        -- RED: stub returns [] regardless of which package's delta violates.
+        it "OUTPUT_MODES-FR-007: checkLintDelta reports non-core-types violator (util increases 30 > 10)" $ do
+          let cfg        = LintConfig Nothing Nothing Nothing (Just 10)
+              baseReport = mkReport 300 120 80
+              headReport = mkReport 305 125 110   -- util: 80 -> 110, increase = 30
+          checkLintDelta cfg (Delta baseReport headReport) `shouldBe`
+            [LintViolation (mkPackageName "util") "ripple-score-increase" 30 10]
+
+        -- | OUTPUT_MODES-SC-012 / OUTPUT_MODES-FR-006: Strict boundary – a package whose
+        -- ripple score exactly equals the threshold must NOT be a violation (">" not ">=").
+        -- RED: stub returns [] (accidentally correct in this case), but the boundary test
+        -- proves the semantic contract; a naive ">=" implementation would flip SC-012.
+        it "OUTPUT_MODES-FR-006: checkLint does NOT report violation when score equals threshold exactly (> not >=)" $ do
+          let cfg    = LintConfig (Just 400) Nothing Nothing Nothing
+              -- "core-types" score is exactly 400, which equals the threshold – not a violation.
+              report = mkReport 400 350 120
+          checkLint cfg report `shouldBe` []
+
+        -- | OUTPUT_MODES-SC-014 / OUTPUT_MODES-FR-007: Strict boundary – a package whose
+        -- score increase exactly equals max-increase must NOT be a violation (">" not ">=").
+        -- RED: stub returns [] (accidentally correct here), but a naive ">=" implementation
+        -- would violate SC-014.
+        it "OUTPUT_MODES-FR-007: checkLintDelta does NOT report violation when increase equals max-increase exactly (> not >=)" $ do
+          let cfg        = LintConfig Nothing Nothing Nothing (Just 10)
+              baseReport = mkReport 300 120 80
+              headReport = mkReport 310 125 89    -- core-types: 300 -> 310, increase = exactly 10
+          checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
+
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
 Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
