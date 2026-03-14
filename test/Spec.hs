@@ -2015,6 +2015,45 @@ spec = describe "CabalDepGraph scaffold" $ do
                             Right result ->
                                 wdTruncatedCount result `shouldSatisfy` (> 0)
 
+            -- WHY_DEPENDS-EDGE-003 / WHY_DEPENDS-SC-008:
+            -- "The system SHALL ... reporting the count of truncated paths when the limit is reached."
+            -- "WHEN there are more than 100 distinct paths between A and B THEN the system displays
+            -- the first 100 paths and reports \"N additional paths truncated\""
+            --
+            -- Fixture: source→target (direct) + 150 intermediates each providing source→inter-N→target.
+            -- Total distinct paths = 151. Cap = 100. Truncated = 51 (exact, not a lower bound).
+            --
+            -- The current implementation uses early-termination at cap+1=101 paths found, so
+            -- totalCount=101 and truncatedCount = 101-100 = 1 (a lower bound). The spec requires
+            -- the EXACT count (51). This test proves the distinction.
+            it "WHY_DEPENDS-EDGE-003 / WHY_DEPENDS-SC-008: wdTruncatedCount is exact (not lower-bounded)" $
+                let mkPI_exact name deps =
+                        mkPackageInfo
+                            (mkPackageName name)
+                            (T.unpack name <> ".cabal")
+                            (Set.fromList (map mkPackageName deps))
+                            (mkModuleCount 0)
+                    -- 150 intermediates: source→inter-0..inter-149→target each gives 1 path,
+                    -- plus source→target directly = 151 paths total.
+                    src151 = "exact-source" :: T.Text
+                    tgt151 = "exact-target" :: T.Text
+                    inters151 = ["exact-inter-" <> T.pack (show (n :: Int)) | n <- [0 .. 149]]
+                    piTgt151 = mkPI_exact tgt151 []
+                    piSrc151 = mkPI_exact src151 (tgt151 : inters151)
+                    piInters151 = [mkPI_exact i [tgt151] | i <- inters151]
+                    allPkgs151 = piSrc151 : piTgt151 : piInters151
+                 in case buildGraph allPkgs151 of
+                        Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                        Right g ->
+                            case whyDepends g (mkPackageName src151) (mkPackageName tgt151) of
+                                Left err ->
+                                    expectationFailure $
+                                        "expected Right but got Left: " <> show err
+                                Right result ->
+                                    -- 151 total paths, 100 shown → exactly 51 truncated.
+                                    -- Fails against current lower-bound implementation (returns 1).
+                                    wdTruncatedCount result `shouldBe` 51
+
     -- -----------------------------------------------------------------------
     -- WHY_DEPENDS-SC-008: truncation notice in renderers
     -- -----------------------------------------------------------------------
