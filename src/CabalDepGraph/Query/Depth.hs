@@ -7,7 +7,7 @@ module CabalDepGraph.Query.Depth (
 import CabalDepGraph.Graph (DepGraph, unDepGraph)
 import CabalDepGraph.Score.Types (DepthResult, mkDepthResult)
 import CabalDepGraph.Types (AppError (..), PackageName, unPackageName)
-import Data.List (maximumBy, sortBy)
+import Data.List (foldl', maximumBy, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -25,8 +25,18 @@ graphDepth :: DepGraph -> DepthResult
 graphDepth graph =
     let fwdMap = unDepGraph graph
         pkgs = Map.keys fwdMap
-        allPaths = map (longestPathFrom fwdMap Set.empty) pkgs
-        best = maximumBy (comparing snd) allPaths
+        -- Seed the memo map by visiting every root; shared sub-paths are
+        -- computed only once across the entire traversal.
+        (finalMemo, allPaths) =
+            foldl'
+                ( \(memo, acc) pkg ->
+                    let (result, memo') = memoLongest fwdMap Set.empty memo pkg
+                     in (memo', result : acc)
+                )
+                (Map.empty, [])
+                pkgs
+        -- finalMemo is not used after this point; suppress the warning via seq.
+        best = finalMemo `seq` maximumBy (comparing snd) allPaths
      in mkDepthResult (fst best)
 
 {- | Compute the depth of the longest directed path that starts at the given
@@ -43,7 +53,7 @@ packageDepth graph pkg =
     let fwdMap = unDepGraph graph
      in if Map.member pkg fwdMap
             then
-                let (path, _) = longestPathFrom fwdMap Set.empty pkg
+                let (path, _) = fst (memoLongest fwdMap Set.empty Map.empty pkg)
                  in Right (mkDepthResult path)
             else
                 let suggestions =
@@ -52,27 +62,55 @@ packageDepth graph pkg =
                             (Map.keys fwdMap)
                  in Left (UnknownPackage pkg suggestions)
 
-{- | Compute the longest directed path starting at @start@ in the given
-adjacency map, using a visited set to guard against cycles.
+{- | Memoized longest-path computation.
 
-Returns the path (list of package names from @start@ to the leaf) and
-its length.  The @start@ node is always included, so a leaf with no
-dependencies yields @([start], 1)@.
+Computes the longest directed path starting at @pkg@, returning the
+updated memo map alongside the result so that callers can thread it
+through subsequent calls and amortise repeated sub-path work.
+
+The @visited@ set guards against non-termination if the graph happens
+to contain a cycle.  A memoised result is returned immediately without
+consulting @visited@, so memoisation and cycle-guarding coexist safely.
+
+Returns @([pkg], 1)@ for a leaf (no unvisited neighbours).
 -}
-longestPathFrom ::
+memoLongest ::
     Map PackageName (Set PackageName) ->
+    -- ^ Forward adjacency map.
     Set PackageName ->
+    -- ^ Visited set (cycle guard).
+    Map PackageName ([PackageName], Int) ->
+    -- ^ Memo cache keyed by package.
     PackageName ->
-    ([PackageName], Int)
-longestPathFrom fwdMap visited pkg
-    | Set.member pkg visited = ([pkg], 1)
-    | otherwise =
-        let visited' = Set.insert pkg visited
-            neighbours = maybe [] Set.toList (Map.lookup pkg fwdMap)
-            unvisitedNeighbours = filter (`Set.notMember` visited) neighbours
-         in case unvisitedNeighbours of
-                [] -> ([pkg], 1)
-                ns ->
-                    let childPaths = map (longestPathFrom fwdMap visited') ns
-                        (bestChildPath, bestLen) = maximumBy (comparing snd) childPaths
-                     in (pkg : bestChildPath, bestLen + 1)
+    -- ^ Starting package.
+    (([PackageName], Int), Map PackageName ([PackageName], Int))
+memoLongest fwdMap visited memo pkg =
+    case Map.lookup pkg memo of
+        Just cached -> (cached, memo)
+        Nothing
+            | Set.member pkg visited ->
+                -- Cycle detected: return a unit path without caching so
+                -- the real answer can still be found via a different route.
+                (([pkg], 1), memo)
+            | otherwise ->
+                let visited' = Set.insert pkg visited
+                    neighbours = maybe [] Set.toList (Map.lookup pkg fwdMap)
+                    unvisitedNeighbours = filter (`Set.notMember` visited) neighbours
+                 in case unvisitedNeighbours of
+                        [] ->
+                            let result = ([pkg], 1)
+                             in (result, Map.insert pkg result memo)
+                        ns ->
+                            -- Thread memo through all children, accumulating
+                            -- sub-path results left-to-right.
+                            let (childPaths, memo') =
+                                    foldl'
+                                        ( \(acc, m) n ->
+                                            let (r, m') = memoLongest fwdMap visited' m n
+                                             in (r : acc, m')
+                                        )
+                                        ([], memo)
+                                        ns
+                                (bestChildPath, bestLen) = maximumBy (comparing snd) childPaths
+                                result = (pkg : bestChildPath, bestLen + 1)
+                             in (result, Map.insert pkg result memo')
