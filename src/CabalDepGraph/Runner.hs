@@ -488,14 +488,27 @@ runOnGraphDelta opts baseGraph headGraph =
                     if rsTotalRipple (rrSummary headReport) /= rsTotalRipple (rrSummary baseReport)
                         then Changed
                         else Unchanged
-                -- Build per-row delta map: package name -> annotation
-                baseRowMap = Map.fromList [(rrName row, rrRippleScore row) | row <- rrRows baseReport]
-                headRowMap = Map.fromList [(rrName row, rrRippleScore row) | row <- rrRows headReport]
+                -- Build per-row delta map: package name -> full row tuple for comparison
+                baseRowMap =
+                    Map.fromList
+                        [ ( rrName row
+                          , (rrRippleScore row, rrBlastRadius row, rrModules row, rrFanIn row, rrFanOut row)
+                          )
+                        | row <- rrRows baseReport
+                        ]
+                headRowMap = Map.fromList [(rrName row, ()) | row <- rrRows headReport]
                 rowAnnotation row =
                     case Map.lookup (rrName row) baseRowMap of
                         Nothing -> New
-                        Just baseScore ->
-                            if rrRippleScore row /= baseScore then Changed else Unchanged
+                        Just baseTuple ->
+                            let headTuple =
+                                    ( rrRippleScore row
+                                    , rrBlastRadius row
+                                    , rrModules row
+                                    , rrFanIn row
+                                    , rrFanOut row
+                                    )
+                             in if headTuple /= baseTuple then Changed else Unchanged
                 -- REMOVED rows: base-only packages not present in head
                 removedRows =
                     [ row
