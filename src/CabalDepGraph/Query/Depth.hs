@@ -27,7 +27,7 @@ graphDepth graph =
         pkgs = Map.keys fwdMap
         -- Seed the memo map by visiting every root; shared sub-paths are
         -- computed only once across the entire traversal.
-        (finalMemo, allPaths) =
+        (finalMemo, allPathsRev) =
             foldl'
                 ( \(memo, acc) pkg ->
                     let (result, memo') = memoLongest fwdMap Set.empty memo pkg
@@ -35,8 +35,10 @@ graphDepth graph =
                 )
                 (Map.empty, [])
                 pkgs
+        -- Reverse to restore left-to-right order matching Map.keys fwdMap,
+        -- preserving original tie-breaking semantics for maximumBy.
         -- finalMemo is not used after this point; suppress the warning via seq.
-        best = finalMemo `seq` maximumBy (comparing snd) allPaths
+        best = finalMemo `seq` maximumBy (comparing snd) (reverse allPathsRev)
      in mkDepthResult (fst best)
 
 {- | Compute the depth of the longest directed path that starts at the given
@@ -103,7 +105,7 @@ memoLongest fwdMap visited memo pkg =
                         ns ->
                             -- Thread memo through all children, accumulating
                             -- sub-path results left-to-right.
-                            let (childPaths, memo') =
+                            let (childPathsRev, memo') =
                                     foldl'
                                         ( \(acc, m) n ->
                                             let (r, m') = memoLongest fwdMap visited' m n
@@ -111,6 +113,8 @@ memoLongest fwdMap visited memo pkg =
                                         )
                                         ([], memo)
                                         ns
-                                (bestChildPath, bestLen) = maximumBy (comparing snd) childPaths
+                                -- Reverse to restore Set.toList order, preserving
+                                -- tie-breaking semantics for maximumBy.
+                                (bestChildPath, bestLen) = maximumBy (comparing snd) (reverse childPathsRev)
                                 result = (pkg : bestChildPath, bestLen + 1)
                              in (result, Map.insert pkg result memo')
