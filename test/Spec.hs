@@ -4528,6 +4528,48 @@ spec = describe "CabalDepGraph scaffold" $ do
             resolveDeltaRange ops DefaultDelta
                 `shouldBe` Right (expectedBase, mkRev "HEAD")
 
+        -- \| DELTA_MODE-SC-006: ExplicitBase bypasses mergeBase entirely
+        -- and returns the explicit base revision plus "HEAD" directly.
+        --
+        -- The mock ops rejects any mergeBase call with Left so the test would
+        -- also catch an implementation that accidentally calls mergeBase.
+        --
+        -- RED: stub returns Left (GitError "resolveDeltaRange: not implemented")
+        -- instead of Right (base, HEAD) → shouldBe assertion fails.
+        it "DELTA_MODE-SC-006: ExplicitBase returns (base, HEAD) without mergeBase calls" $ do
+            let explicitBase = mkRev "v1.5.0"
+                ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \_ _ -> Left "mergeBase must not be called for ExplicitBase"
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            -- DELTA_MODE-SC-006: result must be the explicit base plus HEAD
+            resolveDeltaRange ops (ExplicitBase explicitBase)
+                `shouldBe` Right (explicitBase, mkRev "HEAD")
+
+        -- \| DELTA_MODE-SC-005 error case: when both main and master mergeBase fail,
+        -- DefaultDelta returns Left NoBaseBranch.
+        --
+        -- The mock ops rejects both "main" and "master" mergeBase calls.
+        -- resolveDeltaRange must exhaust both fallbacks and return the error.
+        --
+        -- RED: stub returns something other than Left NoBaseBranch → shouldBe fails.
+        it "DELTA_MODE-SC-005 (error): DefaultDelta returns NoBaseBranch when both main and master fail" $ do
+            let ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \_ _ -> Left "no such ref"
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            -- DELTA_MODE-SC-005 error: result must be Left NoBaseBranch
+            resolveDeltaRange ops DefaultDelta
+                `shouldBe` Left NoBaseBranch
+
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
 Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
