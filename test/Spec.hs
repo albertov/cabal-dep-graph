@@ -7376,6 +7376,149 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- would require a real git repository and is not feasible in unit tests;
         -- the pure-mirror pattern ensures behavioral parity without duplication.
 
+    -- -----------------------------------------------------------------------
+    -- HTML interactivity RED tests (bead cabal-graph-9mb.7.2)
+    -- -----------------------------------------------------------------------
+
+    describe "HTML interactivity (cabal-graph-9mb.7.2)" $ do
+
+        -- | OUTPUT_MODES-SC-010: why-depends HTML tree nodes are collapsible.
+        -- renderWhyDependsHtml must emit data-wd-collapsible attributes on <li>
+        -- nodes that have children, plus an inline <script> block that wires up
+        -- the click-to-toggle behaviour.
+        -- CURRENT state: plain static <ul>/<li> with no data attributes or JS.
+        -- RED: both assertions fail on the current implementation.
+        describe "OUTPUT_MODES-SC-010: renderWhyDependsHtml collapsible tree nodes" $ do
+            let mkWDResult src tgt paths =
+                    mkWhyDependsResult
+                        (mkPackageName src)
+                        (mkPackageName tgt)
+                        (map (map mkPackageName) paths)
+                        False
+                        0
+                -- Two-path fixture that produces an internal tree node:
+                -- base -> mid -> leaf-a
+                -- base -> mid -> leaf-b
+                -- After collapse 'mid' is an internal node with two children.
+                wdResult =
+                    mkWDResult
+                        "base"
+                        "leaf-a"
+                        [ ["base", "mid", "leaf-a"]
+                        , ["base", "mid", "leaf-b"]
+                        ]
+                html = renderWhyDependsHtml wdResult
+
+            it "OUTPUT_MODES-SC-010: output contains data-wd-collapsible attribute on branch nodes" $
+                -- Must have at least one element marked as collapsible.
+                T.isInfixOf "data-wd-collapsible" html `shouldBe` True
+
+            it "OUTPUT_MODES-SC-010: output contains inline script marker for collapsible toggle" $
+                -- Must include a <script> block that wires up click-to-toggle.
+                T.isInfixOf "<script>" html `shouldBe` True
+
+        -- | OUTPUT_MODES-SC-011: ripple-report HTML table columns are sortable.
+        -- renderRippleReportHtml must emit data-sortable attributes on <th>
+        -- elements (or equivalent hook) and include an inline <script> block
+        -- that wires up click-to-sort behaviour.
+        -- CURRENT state: plain <th scope="col"> with no data attributes or JS.
+        -- RED: both assertions fail on the current implementation.
+        describe "OUTPUT_MODES-SC-011: renderRippleReportHtml sortable table headers" $ do
+            let sampleSummary =
+                    ReportSummary
+                        { rsTotalPackages = 2
+                        , rsTotalEdges = 1
+                        , rsGraphDepth = 1
+                        , rsTotalRipple = mkRippleScore 10
+                        }
+                sampleRows =
+                    [ RippleReportRow
+                        { rrName = mkPackageName "pkg-alpha"
+                        , rrRippleScore = mkRippleScore 8
+                        , rrBlastRadius = 2
+                        , rrModules = mkModuleCount 3
+                        , rrFanIn = 1
+                        , rrFanOut = 1
+                        }
+                    , RippleReportRow
+                        { rrName = mkPackageName "pkg-beta"
+                        , rrRippleScore = mkRippleScore 2
+                        , rrBlastRadius = 0
+                        , rrModules = mkModuleCount 1
+                        , rrFanIn = 0
+                        , rrFanOut = 1
+                        }
+                    ]
+                rrResult =
+                    mkRippleReportResult sampleSummary sampleRows
+                html = renderRippleReportHtml rrResult
+
+            it "OUTPUT_MODES-SC-011: output contains data-sortable attribute on table headers" $
+                -- At least one <th> must carry a data-sortable (or data-sort) attribute.
+                (T.isInfixOf "data-sortable" html || T.isInfixOf "data-sort" html)
+                    `shouldBe` True
+
+            it "OUTPUT_MODES-SC-011: output contains inline script marker for sort behaviour" $
+                -- Must include a <script> block that enables column sorting.
+                T.isInfixOf "<script>" html `shouldBe` True
+
+        -- | EVOLUTION_MODE-SC-009 / FR-006: runEvolutionCommand with Html output
+        -- returns an HTML document containing chart markers, not plain text.
+        -- renderEvolutionSeries currently always produces plain "SHA value\n" lines.
+        -- RED: HTML marker assertions fail on the current implementation.
+        describe "EVOLUTION_MODE-SC-009/FR-006: runEvolutionCommand Html output has chart markers" $ do
+            let sha1EvoT = "eeee555555555555555555555555555555555555"
+                sha2EvoT = "ffff666666666666666666666666666666666666"
+                sha1Evo = case mkCommitSHA sha1EvoT of
+                    Right s -> s
+                    Left e  -> error $ "bad sha1 in SC-009: " <> e
+                sha2Evo = case mkCommitSHA sha2EvoT of
+                    Right s -> s
+                    Left e  -> error $ "bad sha2 in SC-009: " <> e
+                fakeTS1Evo = UTCTime (fromGregorian 2025 1 1) 0
+                fakeTS2Evo = UTCTime (fromGregorian 2025 1 2) 0
+                rangeEvo = EvolutionRange (mkRev "evo-from") (mkRev "evo-to")
+                ioOpsEvo =
+                    GitOps
+                        { listFiles = \_rev -> pure []
+                        , readFile  = \_rev _path -> pure ""
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom rangeEvo && to == erTo rangeEvo
+                                then pure [(sha1Evo, fakeTS1Evo), (sha2Evo, fakeTS2Evo)]
+                                else pure []
+                        }
+                optsEvo =
+                    CliOptions
+                        { cliCommand   = CmdRippleReport
+                        , cliEvolution = Just rangeEvo
+                        , cliDelta     = Nothing
+                        , cliOutput    = Html
+                        , cliLint      = Nothing
+                        }
+
+            it "EVOLUTION_MODE-SC-009: Html evolution output contains data-evolution-chart marker" $ do
+                result <- runEvolutionCommand ioOpsEvo optsEvo
+                case result of
+                    Left err ->
+                        expectationFailure $
+                            "expected Right but got Left: " <> show err
+                    Right txt ->
+                        -- Must carry the chart data attribute so the browser can mount a chart.
+                        -- Plain text series ("SHA value\n") will NOT contain this -> RED failure.
+                        T.isInfixOf "data-evolution-chart" txt `shouldBe` True
+
+            it "EVOLUTION_MODE-SC-009: Html evolution output contains inline script marker" $ do
+                result <- runEvolutionCommand ioOpsEvo optsEvo
+                case result of
+                    Left err ->
+                        expectationFailure $
+                            "expected Right but got Left: " <> show err
+                    Right txt ->
+                        -- Must include a <script> block to render the chart in-browser.
+                        -- Plain text series will NOT contain this -> RED failure.
+                        T.isInfixOf "<script>" txt `shouldBe` True
+
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
