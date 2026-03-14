@@ -22,6 +22,7 @@ module CabalDepGraph.Output.Terminal (
 ) where
 
 import CabalDepGraph.Output.Types (ColorMode (..))
+import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepthResult (..),
@@ -30,10 +31,13 @@ import CabalDepGraph.Score.Types (
     RippleReportResult (..),
     RippleReportRow (..),
     WhyDependsResult (..),
+    WhyDependsTreeNode (..),
+    WhyPathAnnotation (..),
     unRippleScore,
  )
 import CabalDepGraph.Types (Delta (..), unModuleCount, unPackageName)
 import Data.List (sort)
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -262,8 +266,10 @@ whyDependsColor result =
             if wdTruncated result && wdTruncatedCount result > 0
                 then
                     withAnsi ansiBoldCyan "│"
-                        <> withAnsi ansiBoldYellow
-                            ( padRight w
+                        <> withAnsi
+                            ansiBoldYellow
+                            ( padRight
+                                w
                                 ( "  "
                                     <> T.pack (show (wdTruncatedCount result))
                                     <> " additional paths truncated"
@@ -501,13 +507,91 @@ rippleReportColor result =
             <> bottomBorder
 
 ------------------------------------------------------------------------
--- Why-depends delta renderer (stub)
+-- Why-depends delta renderer
 ------------------------------------------------------------------------
 
 {- | Render a delta 'WhyDependsResult' (base vs head) as plain or ANSI-coloured
 terminal output, annotating each path as NEW, REMOVED, or UNCHANGED.
 
-WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
+Paths sharing a common prefix are collapsed into a tree so that the shared
+prefix appears only once (WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004).  Each
+terminal (leaf/branch) node is prefixed with its annotation marker
+(NEW / REMOVED / UNCHANGED) as required by WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005.
+
+The rendering joins internal-node chains with " -> " on one line, branching
+when there are multiple children.
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 / WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
 -}
 renderWhyDependsDeltaTerminal :: ColorMode -> Delta WhyDependsResult -> Text
-renderWhyDependsDeltaTerminal _colorMode _delta = ""
+renderWhyDependsDeltaTerminal colorMode delta =
+    let baseResult = deltaBase delta
+        headResult = deltaHead delta
+        src = unPackageName (wdSource headResult)
+        tgt = unPackageName (wdTarget headResult)
+        annotated = annotateWhyDependsDeltaPaths baseResult headResult
+        header = "Why does " <> src <> " depend on " <> tgt <> "? (delta)\n"
+        treeText = case NE.nonEmpty annotated of
+            Nothing -> "  (no dependency paths)\n"
+            Just ne ->
+                let tree = collapseWhyDependsPaths ne
+                 in renderTreeTerminal colorMode "" 0 tree
+     in header <> treeText
+
+{- | Render a 'WhyDependsTreeNode' recursively for terminal output.
+
+Internal nodes are chained with " -> " on the same line until a branch
+or terminal is reached, ensuring that common prefixes (e.g. "app -> api")
+appear exactly once in the output.
+-}
+renderTreeTerminal :: ColorMode -> Text -> Int -> WhyDependsTreeNode -> Text
+renderTreeTerminal colorMode prefix depth node =
+    let indent = T.replicate (depth * 2) " "
+        chainedPkg =
+            if T.null prefix
+                then unPackageName (wdtnPackage node)
+                else prefix <> " -> " <> unPackageName (wdtnPackage node)
+     in case node of
+            WhyDependsInternal _pkg children ->
+                case NE.toList children of
+                    [single] ->
+                        -- Single child: continue chaining on the same line
+                        renderTreeTerminal colorMode chainedPkg depth single
+                    _ ->
+                        -- Multiple children: flush the prefix line, then branch
+                        indent
+                            <> chainedPkg
+                            <> "\n"
+                            <> T.concat
+                                ( map
+                                    (renderTreeTerminal colorMode "" (depth + 1))
+                                    (NE.toList children)
+                                )
+            WhyDependsTerminalLeaf _pkg ann ->
+                indent
+                    <> "["
+                    <> annotationText colorMode ann
+                    <> "] "
+                    <> chainedPkg
+                    <> "\n"
+            WhyDependsTerminalBranch _pkg ann children ->
+                indent
+                    <> "["
+                    <> annotationText colorMode ann
+                    <> "] "
+                    <> chainedPkg
+                    <> "\n"
+                    <> T.concat
+                        ( map
+                            (renderTreeTerminal colorMode "" (depth + 1))
+                            (NE.toList children)
+                        )
+
+-- | Render a 'WhyPathAnnotation' as a short text label.
+annotationText :: ColorMode -> WhyPathAnnotation -> Text
+annotationText Color WhyPathNew = withAnsi ansiBoldGreen "NEW"
+annotationText Color WhyPathRemoved = withAnsi ansiBoldRed "REMOVED"
+annotationText Color WhyPathUnchanged = "UNCHANGED"
+annotationText _ WhyPathNew = "NEW"
+annotationText _ WhyPathRemoved = "REMOVED"
+annotationText _ WhyPathUnchanged = "UNCHANGED"

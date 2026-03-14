@@ -20,6 +20,7 @@ module CabalDepGraph.Output.Html (
 
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
 import CabalDepGraph.Graph (unDepGraph)
+import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepthResult (..),
@@ -28,6 +29,8 @@ import CabalDepGraph.Score.Types (
     RippleReportResult (..),
     RippleReportRow (..),
     WhyDependsResult (..),
+    WhyDependsTreeNode (..),
+    WhyPathAnnotation (..),
     unRippleScore,
  )
 import CabalDepGraph.Types (
@@ -36,6 +39,7 @@ import CabalDepGraph.Types (
     unPackageName,
  )
 import Data.List (sort)
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
@@ -346,13 +350,82 @@ renderRippleReportHtml result =
             <> accessibleTable "Ripple report package rankings" headers tableRows
 
 ------------------------------------------------------------------------
--- Why-depends delta HTML renderer (stub)
+-- Why-depends delta HTML renderer
 ------------------------------------------------------------------------
 
 {- | Render a delta 'WhyDependsResult' (base vs head) as self-contained HTML
 markup, annotating each path as NEW, REMOVED, or UNCHANGED.
 
-WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
+Paths sharing a common prefix are collapsed into a tree so that the shared
+prefix appears only once (WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004).  Each
+terminal node is labelled with its annotation (NEW / REMOVED / UNCHANGED)
+as required by WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005.
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 / WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
 -}
 renderWhyDependsDeltaHtml :: Delta WhyDependsResult -> Text
-renderWhyDependsDeltaHtml _delta = ""
+renderWhyDependsDeltaHtml delta =
+    doc title body
+  where
+    baseResult = deltaBase delta
+    headResult = deltaHead delta
+    src = unPackageName (wdSource headResult)
+    tgt = unPackageName (wdTarget headResult)
+    title = "Why Depends (delta): " <> src <> " -> " <> tgt
+    annotated = annotateWhyDependsDeltaPaths baseResult headResult
+    treeHtml = case NE.nonEmpty annotated of
+        Nothing -> "<p>No dependency paths found.</p>\n"
+        Just ne ->
+            let tree = collapseWhyDependsPaths ne
+             in "<ul>\n" <> renderTreeHtml tree <> "</ul>\n"
+    body =
+        "<h1>Why Depends (delta)</h1>\n"
+            <> "<dl>\n"
+            <> dl "Source" (escapeHtml src)
+            <> dl "Target" (escapeHtml tgt)
+            <> "</dl>\n"
+            <> "<h2>Dependency Paths</h2>\n"
+            <> treeHtml
+
+-- | Render a 'WhyDependsTreeNode' recursively as HTML list items.
+renderTreeHtml :: WhyDependsTreeNode -> Text
+renderTreeHtml node =
+    case node of
+        WhyDependsInternal pkg children ->
+            "<li>"
+                <> escapeHtml (unPackageName pkg)
+                <> "\n<ul>\n"
+                <> T.concat (map renderTreeHtml (NE.toList children))
+                <> "</ul>\n</li>\n"
+        WhyDependsTerminalLeaf pkg ann ->
+            "<li>"
+                <> "<span class=\""
+                <> annotationClass ann
+                <> "\">"
+                <> escapeHtml (annotationLabel ann)
+                <> "</span> "
+                <> escapeHtml (unPackageName pkg)
+                <> "</li>\n"
+        WhyDependsTerminalBranch pkg ann children ->
+            "<li>"
+                <> "<span class=\""
+                <> annotationClass ann
+                <> "\">"
+                <> escapeHtml (annotationLabel ann)
+                <> "</span> "
+                <> escapeHtml (unPackageName pkg)
+                <> "\n<ul>\n"
+                <> T.concat (map renderTreeHtml (NE.toList children))
+                <> "</ul>\n</li>\n"
+
+-- | CSS class name for an annotation.
+annotationClass :: WhyPathAnnotation -> Text
+annotationClass WhyPathNew = "new"
+annotationClass WhyPathRemoved = "removed"
+annotationClass WhyPathUnchanged = "unchanged"
+
+-- | Short label text for an annotation.
+annotationLabel :: WhyPathAnnotation -> Text
+annotationLabel WhyPathNew = "NEW"
+annotationLabel WhyPathRemoved = "REMOVED"
+annotationLabel WhyPathUnchanged = "UNCHANGED"
