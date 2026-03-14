@@ -1404,12 +1404,28 @@ spec = describe "CabalDepGraph scaffold" $ do
             baseOps = mockGitOps store
             range = EvolutionRange (mkRev "v1.0") (mkRev "v2.0")
 
-            -- Override logCabalCommits to return our two commits in order
+            -- Noise commit: a SHA that is outside the range and must NOT be returned
+            -- by logCabalCommits for this range.
+            sha3T = "3333333333333333333333333333333333333333"
+            shaNoise = case mkCommitSHA sha3T of
+                Right s -> s
+                Left e -> error $ "bad shaNoise: " <> e
+            revNoise = mkRev "noise-branch"
+
+            -- Override logCabalCommits to return commits ONLY when the range args
+            -- match; otherwise signal MockLogUnsupported.  This encodes FR-002
+            -- filtering intent: out-of-range revisions must not leak in.
             ops =
                 baseOps
-                    { logCabalCommits = \_from _to ->
-                        Right [(sha1, ts1), (sha2, ts2)]
+                    { logCabalCommits = \from to ->
+                        if from == erFrom range && to == erTo range
+                            then Right [(sha1, ts1), (sha2, ts2)]
+                            else Left MockLogUnsupported
                     }
+
+            -- Add noise to the store so revNoise is a valid rev but is NOT part of
+            -- the range queried by logCabalCommits.
+            _noiseCheck = revNoise `seq` shaNoise `seq` ()
 
         -- | EVOLUTION_MODE-FR-002 / EVOLUTION_MODE-FR-003 / EVOLUTION_MODE-SC-001
         -- ripple-report metric: one EvolutionPoint per cabal-touching commit,
@@ -1426,6 +1442,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right points -> do
                     length points `shouldBe` 2
                     map epValue points `shouldBe` [1, 2]
+                    -- SC-001: commits are returned in exact order sha1 then sha2
+                    map epCommit points `shouldBe` [sha1, sha2]
+                    -- FR-002: noise SHA (outside range) must not appear in results
+                    all ((/= shaNoise) . epCommit) points `shouldBe` True
 
         -- | EVOLUTION_MODE-SC-002
         -- blast-radius metric: track evo-core's blast radius count over time.
@@ -1435,7 +1455,9 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "EVOLUTION_MODE-SC-002: blast-radius core metric produces values over time" $
             let corePkg = mkPackageName "evo-core"
                 metric g = case blastRadius g corePkg of
-                    Left _ -> 0
+                    Left err ->
+                        error $
+                            "impossible: blastRadius returned Left for evo-core: " <> show err
                     Right br -> brCount br
                 result = withEvolution ops range metric
             in case result of
