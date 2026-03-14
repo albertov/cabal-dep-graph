@@ -8,9 +8,10 @@ module CabalDepGraph.Graph (
 
     -- * Query
     outgoingDeps,
+    moduleCountOf,
 ) where
 
-import CabalDepGraph.Types (AppError (..), PackageInfo, PackageName, piDependencies, piName, piPath)
+import CabalDepGraph.Types (AppError (..), ModuleCount, PackageInfo, PackageName, piDependencies, piModuleCount, piName, piPath)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -29,8 +30,11 @@ External (non-mono-repo) packages are NOT included as keys or values.
 
 GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
 -}
-newtype DepGraph = DepGraph
+data DepGraph = DepGraph
     { unDepGraph :: Map PackageName (Set PackageName)
+    -- ^ Adjacency map: each package maps to its internal direct dependencies.
+    , dgModuleCounts :: Map PackageName ModuleCount
+    -- ^ Module-count index: each package maps to its module count.
     }
     deriving (Show, Eq)
 
@@ -64,7 +68,14 @@ buildGraph pkgs = do
                 )
                 Map.empty
                 pkgs
-    Right (DepGraph adj)
+        mcs =
+            foldl
+                ( \m pkg ->
+                    Map.insert (piName pkg) (piModuleCount pkg) m
+                )
+                Map.empty
+                pkgs
+    Right (DepGraph adj mcs)
   where
     checkDup ::
         Either AppError (Map PackageName FilePath) ->
@@ -90,4 +101,12 @@ in the graph.  Returns 'Nothing' when @pkg@ is not a node in the graph.
 GRAPH_CONSTRUCTION-FR-005 / SC-011 / SC-012
 -}
 outgoingDeps :: DepGraph -> PackageName -> Maybe (Set PackageName)
-outgoingDeps (DepGraph m) pkg = Map.lookup pkg m
+outgoingDeps graph pkg = Map.lookup pkg (unDepGraph graph)
+
+{- | Return the module count for the given package, or 'Nothing' if the
+package is not a node in the graph.
+
+DEP_WEIGHT-FR-001
+-}
+moduleCountOf :: DepGraph -> PackageName -> Maybe ModuleCount
+moduleCountOf graph pkg = Map.lookup pkg (dgModuleCounts graph)
