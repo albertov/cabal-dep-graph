@@ -1717,17 +1717,24 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right pts ->
                     length pts `shouldBe` 5
 
-        -- \| EVOLUTION_MODE-SC-003
-        -- runEvolutionCommand for a metric command with cliEvolution set must
-        -- return a Right result containing at least one commit SHA marker
-        -- from the fake git log, NOT the literal "evolution stub".
-        -- STUB returns Right "evolution stub" → assertion fails.
-        it "EVOLUTION_MODE-SC-003: runEvolutionCommand for metric command returns evolution-series output" $ do
+        -- \| EVOLUTION_MODE-SC-003 (CmdRippleReport — fixture-driven, two-SHA)
+        -- runEvolutionCommand for CmdRippleReport with cliEvolution set must
+        -- return a Right result whose text contains BOTH fixture commit SHAs
+        -- (one per evaluated commit), not the literal "evolution stub".
+        -- Using two SHAs makes this a concrete fixture-driven assertion:
+        -- the stub returns "evolution stub" which contains neither SHA → both
+        -- T.isInfixOf assertions fail.
+        it "EVOLUTION_MODE-SC-003: CmdRippleReport evolution output contains both fixture commit SHAs" $ do
             let sha1T' = "aaaa111111111111111111111111111111111111"
+                sha2T' = "bbbb222222222222222222222222222222222222"
                 sha1' = case mkCommitSHA sha1T' of
                     Right s -> s
-                    Left e -> error $ "bad sha: " <> e
-                fakeTS' = UTCTime (fromGregorian 2024 3 1) 0
+                    Left e -> error $ "bad sha1 in SC-003: " <> e
+                sha2' = case mkCommitSHA sha2T' of
+                    Right s -> s
+                    Left e -> error $ "bad sha2 in SC-003: " <> e
+                fakeTS1' = UTCTime (fromGregorian 2024 3 1) 0
+                fakeTS2' = UTCTime (fromGregorian 2024 3 2) 0
 
                 range' = EvolutionRange (mkRev "from-sc003") (mkRev "to-sc003")
 
@@ -1738,7 +1745,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
                         , logCabalCommits = \from to ->
                             if from == erFrom range' && to == erTo range'
-                                then pure [(sha1', fakeTS')]
+                                then pure [(sha1', fakeTS1'), (sha2', fakeTS2')]
                                 else pure []
                         }
 
@@ -1759,9 +1766,63 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right txt -> do
                     -- Must NOT be the plain stub sentinel.
                     txt `shouldNotBe` "evolution stub"
-                    -- Must contain the commit SHA marker so callers can
-                    -- identify which commits were evaluated.
+                    -- Must contain BOTH fixture commit SHAs.
+                    -- The stub returns "evolution stub" which contains neither →
+                    -- both assertions below will fail at RED.
                     T.isInfixOf sha1T' txt `shouldBe` True
+                    T.isInfixOf sha2T' txt `shouldBe` True
+
+        -- \| EVOLUTION_MODE-SC-003 (CmdBlastRadius — fixture-driven, two-SHA)
+        -- runEvolutionCommand for CmdBlastRadius with cliEvolution set must
+        -- return a Right result whose text contains BOTH fixture commit SHAs.
+        -- STUB returns Right "evolution stub" → neither SHA is present → fails.
+        it "EVOLUTION_MODE-SC-003: CmdBlastRadius evolution output contains both fixture commit SHAs" $ do
+            let sha1BT = "cccc333333333333333333333333333333333333"
+                sha2BT = "dddd444444444444444444444444444444444444"
+                sha1B = case mkCommitSHA sha1BT of
+                    Right s -> s
+                    Left e -> error $ "bad sha1 in SC-003/BlastRadius: " <> e
+                sha2B = case mkCommitSHA sha2BT of
+                    Right s -> s
+                    Left e -> error $ "bad sha2 in SC-003/BlastRadius: " <> e
+                fakeTS1B = UTCTime (fromGregorian 2024 4 1) 0
+                fakeTS2B = UTCTime (fromGregorian 2024 4 2) 0
+
+                rangeB = EvolutionRange (mkRev "from-sc003b") (mkRev "to-sc003b")
+
+                ioOpsB =
+                    GitOps
+                        { listFiles = \_rev -> pure []
+                        , readFile = \_rev _path -> pure ""
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom rangeB && to == erTo rangeB
+                                then pure [(sha1B, fakeTS1B), (sha2B, fakeTS2B)]
+                                else pure []
+                        }
+
+                optsB =
+                    CliOptions
+                        { cliCommand = CmdBlastRadius (mkPackageName "any-pkg")
+                        , cliEvolution = Just rangeB
+                        , cliDelta = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Nothing
+                        }
+
+            resultB <- runEvolutionCommand ioOpsB optsB
+            case resultB of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right txt -> do
+                    -- Must NOT be the plain stub sentinel.
+                    txt `shouldNotBe` "evolution stub"
+                    -- Must contain BOTH fixture commit SHAs from the fake git log.
+                    -- The stub returns "evolution stub" which contains neither →
+                    -- both assertions below will fail at RED.
+                    T.isInfixOf sha1BT txt `shouldBe` True
+                    T.isInfixOf sha2BT txt `shouldBe` True
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
