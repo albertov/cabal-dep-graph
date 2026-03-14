@@ -1,5 +1,6 @@
 module Main (main) where
 
+import Acceptance.RealRepoSpec qualified as RealRepoSpec
 import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
@@ -134,7 +135,6 @@ import System.Process (readProcess)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck qualified as QC
-import Acceptance.RealRepoSpec qualified as RealRepoSpec
 import Prelude hiding (readFile)
 
 main :: IO ()
@@ -142,7 +142,7 @@ main = hspec spec
 
 spec :: Spec
 spec = do
-    -- | cabal-graph-9mb.4.5: acceptance e2e tests with real git repos
+    -- \| cabal-graph-9mb.4.5: acceptance e2e tests with real git repos
     RealRepoSpec.spec
     describe "CabalDepGraph scaffold" $ do
         -- \| GRAPH_CONSTRUCTION-NFR-002: "The system SHALL include criterion benchmarks..."
@@ -1636,7 +1636,8 @@ spec = do
         -- least one "progress" line to the supplied stderr handle.
         -- STUB returns Right [] and emits nothing → stderr empty → test fails.
         it "EVOLUTION_MODE-SC-011: withEvolutionIO emits progress to stderr for >10 commits" $ do
-            let -- Build 11 fake commits: SHAs are 40-char hex strings.
+            let
+                -- Build 11 fake commits: SHAs are 40-char hex strings.
                 mkSHA11 i =
                     T.replicate (38 - length (show i)) "a"
                         <> T.pack (show i)
@@ -1840,15 +1841,15 @@ spec = do
         -- Package add/remove semantics — bead cabal-graph-9mb.15.5
         -- -----------------------------------------------------------------------
 
-         -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-016
-         -- When a package does not exist at commit1, appears at commit2, and is
-         -- still present at commit3, the terminal evolution output MUST contain
-         -- explicit state tokens: ABSENT at commit1, NEW at commit2, PRESENT at
-         -- commit3.  safeRunMetric currently coerces missing-package failures to
-         -- the empty string — no state token is emitted — so all three token
-         -- assertions fail at RED.
-         -- Strengthened: parse per-commit lines and assert exact SHA→state mapping
-         -- plus exclusivity (sha2 must NOT be ABSENT or REMOVED in the add-case).
+        -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-016
+        -- When a package does not exist at commit1, appears at commit2, and is
+        -- still present at commit3, the terminal evolution output MUST contain
+        -- explicit state tokens: ABSENT at commit1, NEW at commit2, PRESENT at
+        -- commit3.  safeRunMetric currently coerces missing-package failures to
+        -- the empty string — no state token is emitted — so all three token
+        -- assertions fail at RED.
+        -- Strengthened: parse per-commit lines and assert exact SHA→state mapping
+        -- plus exclusivity (sha2 must NOT be ABSENT or REMOVED in the add-case).
         it "EVOLUTION_MODE-EDGE-003/SC-016: package appearing at commit2 yields ABSENT/NEW/PRESENT tokens in terminal output (per-line exact mapping)" $ do
             let sha1NewT = "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
                 sha2NewT = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
@@ -1959,13 +1960,13 @@ spec = do
                     -- RED: safeRunMetric returns "" (or "0") — either way no ABSENT token.
                     any (T.isInfixOf " 0") sha1Lines `shouldBe` False
 
-         -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-017
-         -- When a package exists at commit1, is removed at commit2, and absent at
-         -- commit3, the terminal evolution output MUST contain: PRESENT at commit1,
-         -- REMOVED at commit2, ABSENT at commit3.  safeRunMetric coerces the
-         -- post-removal failure to empty string — no state token — so all three fail.
-         -- Strengthened: parse per-commit lines and assert exact SHA→state mapping
-         -- plus exclusivity (sha1 in remove-case must not be ABSENT or REMOVED).
+        -- \| EVOLUTION_MODE-EDGE-003 / EVOLUTION_MODE-SC-017
+        -- When a package exists at commit1, is removed at commit2, and absent at
+        -- commit3, the terminal evolution output MUST contain: PRESENT at commit1,
+        -- REMOVED at commit2, ABSENT at commit3.  safeRunMetric coerces the
+        -- post-removal failure to empty string — no state token — so all three fail.
+        -- Strengthened: parse per-commit lines and assert exact SHA→state mapping
+        -- plus exclusivity (sha1 in remove-case must not be ABSENT or REMOVED).
         it "EVOLUTION_MODE-EDGE-003/SC-017: package removed at commit2 yields PRESENT/REMOVED/ABSENT tokens in terminal output (per-line exact mapping)" $ do
             let sha1RmT = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
                 sha2RmT = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
@@ -2073,15 +2074,15 @@ spec = do
                     -- RED: safeRunMetric returns "" (or "0") — either way no ABSENT token.
                     any (T.isInfixOf " 0") sha3Lines `shouldBe` False
 
-        -- | EVOLUTION_MODE-FR-005 / EVOLUTION_MODE-SC-008
+        -- \| EVOLUTION_MODE-FR-005 / EVOLUTION_MODE-SC-008
         -- When cliOutput=Json, runEvolutionCommand MUST produce a JSON object
         -- with a "timeSeries" array where each element has "commit" and "date"
         -- keys and the array length matches the number of commits.
         -- RED: current impl routes all non-HTML output to renderEvolutionSeries
         -- (plain text), so the output is NOT valid JSON → decode fails → FAILS.
         it "EVOLUTION_MODE-FR-005/SC-008 / cabal-graph-9mb.10.4: runEvolutionCommand with Json output produces timeSeries JSON with commit+date and numeric metric per element" $ do
-            -- | EVOLUTION_MODE-FR-005: "evolution output in JSON format SHALL be a JSON object with a timeSeries array" | spec
-            -- | EVOLUTION_MODE-SC-008: "each timeSeries element SHALL include commit SHA, date, and at least one numeric metric value" | spec
+            -- \| EVOLUTION_MODE-FR-005: "evolution output in JSON format SHALL be a JSON object with a timeSeries array" | spec
+            -- \| EVOLUTION_MODE-SC-008: "each timeSeries element SHALL include commit SHA, date, and at least one numeric metric value" | spec
             let sha1JsonT = "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
                 sha2JsonT = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
                 rev1Json = mkRev sha1JsonT
@@ -2193,13 +2194,13 @@ spec = do
                                             Set.fromList (foldr (:) [] commitVals) `shouldBe` Set.fromList [sha1JsonT, sha2JsonT]
                                             -- date must be a String in every element
                                             let checkDateField (Aeson.Object elemObj) =
-                                                        case KeyMap.lookup "date" elemObj of
-                                                            Just (Aeson.String _) -> pure ()
-                                                            Just other ->
-                                                                expectationFailure $
-                                                                    "expected String for 'date' but got: " <> show other
-                                                            Nothing ->
-                                                                expectationFailure "timeSeries element missing 'date' key"
+                                                    case KeyMap.lookup "date" elemObj of
+                                                        Just (Aeson.String _) -> pure ()
+                                                        Just other ->
+                                                            expectationFailure $
+                                                                "expected String for 'date' but got: " <> show other
+                                                        Nothing ->
+                                                            expectationFailure "timeSeries element missing 'date' key"
                                                 checkDateField _ = pure () -- already caught above
                                             forM_ arr checkDateField
                                             -- Assert at least one metric key (not "commit" or "date")
@@ -2231,9 +2232,9 @@ spec = do
                                 _ ->
                                     expectationFailure $
                                         "expected JSON object at top level but got: " <> show val
-                    -- EVOLUTION_MODE-SC-008 negative: output must NOT be plain <sha> <STATE> lines
+        -- EVOLUTION_MODE-SC-008 negative: output must NOT be plain <sha> <STATE> lines
 
-        -- | cabal-graph-9mb.10.4: array-derived metric values must not be dropped
+        -- \| cabal-graph-9mb.10.4: array-derived metric values must not be dropped
         -- due to duplicate "metric" key collisions.
         -- When the metric value is a JSON array of numbers (e.g. "[10,20,30]"),
         -- the renderer MUST retain ALL values — not just the last one — by
@@ -2254,8 +2255,8 @@ spec = do
                                 }
                         }
                 rendered =
-                    Aeson.decode (BLC8.pack (T.unpack (renderEvolutionJson [fakePt])))
-                        :: Maybe Aeson.Value
+                    Aeson.decode (BLC8.pack (T.unpack (renderEvolutionJson [fakePt]))) ::
+                        Maybe Aeson.Value
             case rendered of
                 Nothing ->
                     expectationFailure "renderEvolutionJson produced invalid JSON"
@@ -4277,7 +4278,7 @@ spec = do
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show emptyResult
 
-        -- | DEP_WEIGHT-FR-002: renderDepWeightResult schema
+        -- \| DEP_WEIGHT-FR-002: renderDepWeightResult schema
         -- Keys: package, totalWeight, dependencyCount, breakdown
         -- breakdown elements: package, modules
         describe "renderDepWeightResult schema" $ do
@@ -4289,7 +4290,7 @@ spec = do
             it "DEP_WEIGHT-FR-002 / cabal-graph-9mb.10.4: top-level keys include package, totalWeight, dependencyCount, breakdown" $
                 case dwJson of
                     Aeson.Object obj -> do
-                        -- | DEP_WEIGHT-FR-002: "dep-weight output SHALL include package, totalWeight, dependencyCount, breakdown" | spec
+                        -- \| DEP_WEIGHT-FR-002: "dep-weight output SHALL include package, totalWeight, dependencyCount, breakdown" | spec
                         case KeyMap.lookup "package" obj of
                             Just (Aeson.String pkg) -> pkg `shouldBe` "schema-pkg"
                             Just other -> expectationFailure $ "expected String for 'package' but got: " <> show other
@@ -4337,7 +4338,7 @@ spec = do
                             Nothing -> expectationFailure "missing 'breakdown' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show dwJson
 
-        -- | RIPPLE_SCORE-FR-002: renderRippleScoreResult schema
+        -- \| RIPPLE_SCORE-FR-002: renderRippleScoreResult schema
         -- Keys: package, rippleScore, blastRadiusCount, topContributors
         -- topContributors elements: package, modules
         describe "renderRippleScoreResult schema" $ do
@@ -4349,7 +4350,7 @@ spec = do
             it "RIPPLE_SCORE-FR-002 / cabal-graph-9mb.10.4: top-level keys include package, rippleScore, blastRadiusCount, topContributors" $
                 case rsJson of
                     Aeson.Object obj -> do
-                        -- | RIPPLE_SCORE-FR-002: "ripple-score output SHALL include package, rippleScore, blastRadiusCount, topContributors" | spec
+                        -- \| RIPPLE_SCORE-FR-002: "ripple-score output SHALL include package, rippleScore, blastRadiusCount, topContributors" | spec
                         case KeyMap.lookup "package" obj of
                             Just (Aeson.String pkg) -> pkg `shouldBe` "ripple-pkg"
                             Just other -> expectationFailure $ "expected String for 'package' but got: " <> show other
@@ -6795,7 +6796,7 @@ spec = do
         it "cabal-graph-9mb.2.9 HTML: shared prefix 'app &#8594; api' appears exactly once" $
             let rendered = renderWhyDependsHtml sharedPrefixResult
                 occurrences = length (T.breakOnAll "app &#8594; api" rendered)
-            in occurrences `shouldBe` 1
+             in occurrences `shouldBe` 1
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Runner RED tests
@@ -6853,7 +6854,7 @@ spec = do
         -- (a) Core command rendering path
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-006: dispatch pipeline renders BlastRadius for terminal
+        -- \| OUTPUT_MODES-FR-006: dispatch pipeline renders BlastRadius for terminal
         -- RED: stub renderBlastRadiusTerminal returns plain text without "Blast Radius" header.
         it "OUTPUT_MODES-FR-006: CmdBlastRadius + terminal output includes 'Blast Radius'" $ do
             let opts = terminalOpts (CmdBlastRadius (mkPackageName "pkg-a"))
@@ -6863,7 +6864,7 @@ spec = do
                 Right rr ->
                     T.isInfixOf "Blast Radius" (rrOutput rr) `shouldBe` True
 
-        -- | OUTPUT_MODES-FR-006: CmdDepWeight JSON output must include key "totalWeight"
+        -- \| OUTPUT_MODES-FR-006: CmdDepWeight JSON output must include key "totalWeight"
         -- with the correct computed value (not the stub zero).
         -- RED: stub sets totalWeight=0 but real closure sum for pkg-a is 15.
         it "OUTPUT_MODES-FR-006: CmdDepWeight + JSON output includes 'totalWeight' key with correct value" $ do
@@ -6877,7 +6878,7 @@ spec = do
                     -- Stub returns 0; real value is 15 (pkg-a+b+c = 5+5+5 modules)
                     T.isInfixOf "\"totalWeight\":0" txt `shouldBe` False
 
-        -- | OUTPUT_MODES-FR-006: CmdRippleScore HTML output must include "Ripple Score" heading.
+        -- \| OUTPUT_MODES-FR-006: CmdRippleScore HTML output must include "Ripple Score" heading.
         -- RED: stub returns placeholder HTML without that heading.
         it "OUTPUT_MODES-FR-006: CmdRippleScore + HTML output includes 'Ripple Score'" $ do
             let opts = htmlOpts (CmdRippleScore (mkPackageName "pkg-c"))
@@ -6891,7 +6892,7 @@ spec = do
         -- (b) Unknown package deterministic error path
         -- ----------------------------------------------------------------
 
-        -- | BLAST_RADIUS-EDGE-003: unknown package → Left UnknownPackage with suggestions.
+        -- \| BLAST_RADIUS-EDGE-003: unknown package → Left UnknownPackage with suggestions.
         it "BLAST_RADIUS-EDGE-003: CmdBlastRadius unknown pkg -> Left UnknownPackage with suggestions" $ do
             let opts = terminalOpts (CmdBlastRadius (mkPackageName "no-such-pkg"))
             case runOnGraph opts graph of
@@ -6904,7 +6905,7 @@ spec = do
                 Left other ->
                     expectationFailure $ "expected UnknownPackage but got: " <> show other
 
-        -- | DEP_WEIGHT-EDGE-002: unknown package → Left UnknownPackage with suggestions.
+        -- \| DEP_WEIGHT-EDGE-002: unknown package → Left UnknownPackage with suggestions.
         it "DEP_WEIGHT-EDGE-002: CmdDepWeight unknown pkg -> Left UnknownPackage with suggestions" $ do
             let opts = jsonOpts (CmdDepWeight (mkPackageName "ghost-pkg"))
             case runOnGraph opts graph of
@@ -6917,7 +6918,7 @@ spec = do
                 Left other ->
                     expectationFailure $ "expected UnknownPackage but got: " <> show other
 
-        -- | RIPPLE_SCORE-EDGE-001: unknown package → Left UnknownPackage with suggestions.
+        -- \| RIPPLE_SCORE-EDGE-001: unknown package → Left UnknownPackage with suggestions.
         it "RIPPLE_SCORE-EDGE-001: CmdRippleScore unknown pkg -> Left UnknownPackage with suggestions" $ do
             let opts = htmlOpts (CmdRippleScore (mkPackageName "phantom"))
             case runOnGraph opts graph of
@@ -6930,7 +6931,7 @@ spec = do
                 Left other ->
                     expectationFailure $ "expected UnknownPackage but got: " <> show other
 
-        -- | WHY_DEPENDS-EDGE-002: unknown source package → Left UnknownPackage with suggestions.
+        -- \| WHY_DEPENDS-EDGE-002: unknown source package → Left UnknownPackage with suggestions.
         it "WHY_DEPENDS-EDGE-002: CmdWhyDepends unknown src -> Left UnknownPackage with suggestions" $ do
             let opts = terminalOpts (CmdWhyDepends (mkPackageName "ghost-src") (mkPackageName "pkg-c"))
             case runOnGraph opts graph of
@@ -6947,7 +6948,7 @@ spec = do
         -- (c) Lint exit behavior for ripple-report
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-006: CmdRippleScore with lint threshold 0 (strict: score > 0)
+        -- \| OUTPUT_MODES-FR-006: CmdRippleScore with lint threshold 0 (strict: score > 0)
         -- must return Right RunResult with rrExitCode == ExitFailure 1 when violations found.
         -- RED: stub always returns ExitSuccess — lint gating is not yet wired.
         it "OUTPUT_MODES-FR-006: CmdRippleScore lint violation with threshold 0 yields ExitFailure 1" $ do
@@ -6977,7 +6978,7 @@ spec = do
         --     RippleReport/max-increase paths
         -- ----------------------------------------------------------------
 
-        -- | OUTPUT_MODES-FR-006: CmdDepWeight with lint lcMaxDepWeight=Just 10
+        -- \| OUTPUT_MODES-FR-006: CmdDepWeight with lint lcMaxDepWeight=Just 10
         -- on the fixture graph where pkg-a totalWeight=15 (pkg-a+b+c = 5+5+5)
         -- must return ExitFailure 1 because 15 > 10.
         -- RED: runOnGraph for CmdDepWeight currently always returns ExitSuccess;
@@ -7004,7 +7005,7 @@ spec = do
                 Right rr ->
                     rrExitCode rr `shouldBe` ExitFailure 1
 
-        -- | OUTPUT_MODES-FR-006: CmdDepth Nothing (whole-graph depth) with lint
+        -- \| OUTPUT_MODES-FR-006: CmdDepth Nothing (whole-graph depth) with lint
         -- lcMaxDepth=Just 1 on the fixture graph (pkg-a->pkg-b->pkg-c = depth 2)
         -- must return ExitFailure 1 because 2 > 1.
         -- RED: runOnGraph for CmdDepth Nothing currently always returns ExitSuccess;
@@ -7031,7 +7032,7 @@ spec = do
                 Right rr ->
                     rrExitCode rr `shouldBe` ExitFailure 1
 
-        -- | OUTPUT_MODES-FR-006 / OUTPUT_MODES-FR-007 bridge:
+        -- \| OUTPUT_MODES-FR-006 / OUTPUT_MODES-FR-007 bridge:
         -- CmdRippleReport with cliDelta=Just DefaultDelta and lint
         -- lcMaxIncrease=Just 0 must return ExitFailure 1, proving the
         -- max-increase path through checkLintDelta is not dead in the runner.
@@ -7064,12 +7065,12 @@ spec = do
         -- cabal-graph-9mb.5.3: runOnGraphDelta cross-command delta integration
         -- -----------------------------------------------------------------------
 
-        -- | WHY_DEPENDS-SC-005: delta why-depends output includes NEW marker
+        -- \| WHY_DEPENDS-SC-005: delta why-depends output includes NEW marker
         -- for a path that exists only in the head graph.
         -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
         -- no delta annotation. JSON output will not contain "NEW" → test FAILS.
         it "WHY_DEPENDS-SC-005 / cabal-graph-9mb.5.3: runOnGraphDelta why-depends JSON includes NEW marker for head-only path" $ do
-            -- | WHY_DEPENDS-SC-005: "when --delta active, each path annotated NEW/REMOVED/UNCHANGED" | spec
+            -- \| WHY_DEPENDS-SC-005: "when --delta active, each path annotated NEW/REMOVED/UNCHANGED" | spec
             -- Base graph: app -> core (no logging dep).
             -- Head graph: app -> core AND app -> logging (new edge in head).
             let pkgCore =
@@ -7117,15 +7118,15 @@ spec = do
                             -- non-delta JSON (no "NEW" key) → this assertion FAILS on stub.
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
 
-        -- | DELTA_MODE-FR-005 / SC-007 + SC-008: blast-radius delta output
+        -- \| DELTA_MODE-FR-005 / SC-007 + SC-008: blast-radius delta output
         -- includes CHANGED marker when blast-radius value differs between
         -- base and head graphs.
         -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
         -- plain blast-radius output with no CHANGED marker → test FAILS.
         it "DELTA_MODE-FR-005 / SC-007+SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta blast-radius JSON includes CHANGED marker when count differs" $ do
-            -- | DELTA_MODE-FR-005: "blast-radius SHALL annotate CHANGED when count changes" | spec
-            -- | DELTA_MODE-SC-007: head-only package means blast radius grew | spec
-            -- | DELTA_MODE-SC-008: semantics for per-package metric change annotation | spec
+            -- \| DELTA_MODE-FR-005: "blast-radius SHALL annotate CHANGED when count changes" | spec
+            -- \| DELTA_MODE-SC-007: head-only package means blast radius grew | spec
+            -- \| DELTA_MODE-SC-008: semantics for per-package metric change annotation | spec
             -- Base: root <- (only dep-a depends on root). Blast radius of root = 1.
             -- Head: root <- dep-a, root <- dep-b (dep-b added). Blast radius of root = 2.
             let pkgRoot =
@@ -7167,12 +7168,12 @@ spec = do
                             -- plain blast-radius JSON (no "CHANGED" key) → FAILS on stub.
                             rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
 
-        -- | DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: tightened schema check —
+        -- \| DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: tightened schema check —
         -- blast-radius delta JSON must decode successfully AND contain an explicit
         -- "status" key with one of the allowed annotation values.
         -- RED: stub produces plain blast-radius JSON without a "status" key → FAILS.
         it "DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: blast-radius delta JSON decodes and contains explicit 'status' key with allowed value" $ do
-            -- | DELTA_MODE-FR-005: "delta items SHALL carry an explicit status key" | spec
+            -- \| DELTA_MODE-FR-005: "delta items SHALL carry an explicit status key" | spec
             let pkgRootS =
                     mkPackageInfo
                         (mkPackageName "root-s")
@@ -7205,57 +7206,57 @@ spec = do
                 (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
                 (Right baseGraph, Right headGraph) ->
                     case runOnGraphDelta optsS baseGraph headGraph of
-                          Left err ->
-                              expectationFailure $ "expected Right but got Left: " <> show err
-                          Right rr -> do
-                              -- Output must be valid JSON
-                              let decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
-                              decoded `shouldNotBe` Nothing
-                              case decoded of
-                                  Nothing -> pure () -- already failed above
-                                  Just val ->
-                                      -- Must have explicit "status" key with allowed value
-                                      -- RED: stub produces no "status" key in blast-radius JSON → FAILS
-                                      -- Per-item: every JSON object (or nested array item) must carry
-                                      -- an explicit "status" key with one of the allowed values.
-                                      case val of
-                                          Aeson.Object obj ->
-                                              case KeyMap.lookup "status" obj of
-                                                  Just (Aeson.String s) ->
-                                                      s `shouldSatisfy` (`elem` allowedStatuses)
-                                                  Just other ->
-                                                      expectationFailure $
-                                                          "expected String for 'status' but got: " <> show other
-                                                  Nothing ->
-                                                      expectationFailure
-                                                          "blast-radius delta JSON missing top-level 'status' key"
-                                          Aeson.Array arr ->
-                                              forM_ arr $ \item ->
-                                                  case item of
-                                                      Aeson.Object itemObj ->
-                                                          case KeyMap.lookup "status" itemObj of
-                                                              Just (Aeson.String s) ->
-                                                                  s `shouldSatisfy` (`elem` allowedStatuses)
-                                                              Just other ->
-                                                                  expectationFailure $
-                                                                      "expected String for 'status' but got: " <> show other
-                                                              Nothing ->
-                                                                  expectationFailure
-                                                                      "blast-radius delta JSON array item missing 'status' key"
-                                                      _ ->
-                                                          expectationFailure $
-                                                              "expected Object in array but got: " <> show item
-                                          _ ->
-                                              expectationFailure $
-                                                  "expected Object or Array at top level but got: " <> show val
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr -> do
+                            -- Output must be valid JSON
+                            let decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
+                            decoded `shouldNotBe` Nothing
+                            case decoded of
+                                Nothing -> pure () -- already failed above
+                                Just val ->
+                                    -- Must have explicit "status" key with allowed value
+                                    -- RED: stub produces no "status" key in blast-radius JSON → FAILS
+                                    -- Per-item: every JSON object (or nested array item) must carry
+                                    -- an explicit "status" key with one of the allowed values.
+                                    case val of
+                                        Aeson.Object obj ->
+                                            case KeyMap.lookup "status" obj of
+                                                Just (Aeson.String s) ->
+                                                    s `shouldSatisfy` (`elem` allowedStatuses)
+                                                Just other ->
+                                                    expectationFailure $
+                                                        "expected String for 'status' but got: " <> show other
+                                                Nothing ->
+                                                    expectationFailure
+                                                        "blast-radius delta JSON missing top-level 'status' key"
+                                        Aeson.Array arr ->
+                                            forM_ arr $ \item ->
+                                                case item of
+                                                    Aeson.Object itemObj ->
+                                                        case KeyMap.lookup "status" itemObj of
+                                                            Just (Aeson.String s) ->
+                                                                s `shouldSatisfy` (`elem` allowedStatuses)
+                                                            Just other ->
+                                                                expectationFailure $
+                                                                    "expected String for 'status' but got: " <> show other
+                                                            Nothing ->
+                                                                expectationFailure
+                                                                    "blast-radius delta JSON array item missing 'status' key"
+                                                    _ ->
+                                                        expectationFailure $
+                                                            "expected Object in array but got: " <> show item
+                                        _ ->
+                                            expectationFailure $
+                                                "expected Object or Array at top level but got: " <> show val
 
-        -- | DELTA_MODE-FR-005 / SC-008: dep-weight delta output includes
+        -- \| DELTA_MODE-FR-005 / SC-008: dep-weight delta output includes
         -- REMOVED marker when a package is absent in head but present in base.
         -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
         -- no REMOVED marker → test FAILS.
         it "DELTA_MODE-FR-005 / SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta dep-weight JSON includes REMOVED marker for base-only package" $ do
-            -- | DELTA_MODE-FR-005: "dep-weight SHALL annotate REMOVED for packages absent in head" | spec
-            -- | DELTA_MODE-SC-008: "a package absent in head but present in base = Removed" | spec
+            -- \| DELTA_MODE-FR-005: "dep-weight SHALL annotate REMOVED for packages absent in head" | spec
+            -- \| DELTA_MODE-SC-008: "a package absent in head but present in base = Removed" | spec
             -- Base: consumer -> lib-a, consumer -> lib-b (both deps present).
             -- Head: consumer -> lib-a only (lib-b removed from graph).
             -- dep-weight of consumer: base sees lib-a+lib-b, head sees only lib-a.
@@ -7337,14 +7338,14 @@ spec = do
         -- CmdRippleReport delta marker coverage
         -- -----------------------------------------------------------------------
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
         -- CHANGED marker when a package's hub score differs between base and head.
         --
         -- Base graph: pkg-a has no dependents (low hub score).
         -- Head graph: pkg-b gains pkg-a as a dependency, increasing pkg-a's hub score.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes CHANGED for package whose score changed" $ do
-            -- | DELTA_MODE-FR-005: "hub-score SHALL annotate CHANGED when score changes" | spec
-            -- | DELTA_MODE-SC-007: "a package whose metric changed between base and head" | spec
+            -- \| DELTA_MODE-FR-005: "hub-score SHALL annotate CHANGED when score changes" | spec
+            -- \| DELTA_MODE-SC-007: "a package whose metric changed between base and head" | spec
             let pkgHsA =
                     mkPackageInfo
                         (mkPackageName "hs-pkg-a")
@@ -7383,10 +7384,10 @@ spec = do
                             -- for hs-pkg-a whose hub score increased (fanIn went from 0 to 1).
                             rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
         -- UNCHANGED marker when all hub scores are equal between base and head.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes UNCHANGED when all scores equal" $ do
-            -- | DELTA_MODE-FR-005: "hub-score SHALL annotate UNCHANGED when score is the same" | spec
+            -- \| DELTA_MODE-FR-005: "hub-score SHALL annotate UNCHANGED when score is the same" | spec
             let pkgHsStableA =
                     mkPackageInfo
                         (mkPackageName "hs-stable-a")
@@ -7417,10 +7418,10 @@ spec = do
                         Right rr ->
                             rrOutput rr `shouldSatisfy` T.isInfixOf "UNCHANGED"
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
         -- NEW marker when a package appears in head but not in base.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes NEW for head-only package" $ do
-            -- | DELTA_MODE-FR-005: "hub-score SHALL annotate NEW for head-only package" | spec
+            -- \| DELTA_MODE-FR-005: "hub-score SHALL annotate NEW for head-only package" | spec
             let pkgHsExisting =
                     mkPackageInfo
                         (mkPackageName "hs-existing")
@@ -7453,10 +7454,10 @@ spec = do
                             -- (in head but absent from base map).
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore (Just pkg) delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdHubScore (Just pkg) delta JSON includes
         -- CHANGED marker when the single package hub score differs.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score single-pkg JSON includes CHANGED when score differs" $ do
-            -- | DELTA_MODE-FR-005: "single hub-score SHALL annotate CHANGED when score changes" | spec
+            -- \| DELTA_MODE-FR-005: "single hub-score SHALL annotate CHANGED when score changes" | spec
             let pkgHsSingleCore =
                     mkPackageInfo
                         (mkPackageName "hs-core")
@@ -7494,10 +7495,10 @@ spec = do
                         Right rr ->
                             rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore (Just pkg) delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdHubScore (Just pkg) delta JSON includes
         -- NEW when the package is absent from the base graph.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score single-pkg JSON includes NEW when absent from base" $ do
-            -- | DELTA_MODE-FR-005: "single hub-score SHALL annotate NEW when not in base" | spec
+            -- \| DELTA_MODE-FR-005: "single hub-score SHALL annotate NEW when not in base" | spec
             let pkgHsOld =
                     mkPackageInfo
                         (mkPackageName "hs-old-lib")
@@ -7529,11 +7530,11 @@ spec = do
                         Right rr ->
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
         -- CHANGED marker when the ripple score of a package differs.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-score JSON includes CHANGED when score differs" $ do
-            -- | DELTA_MODE-FR-005: "ripple-score SHALL annotate CHANGED when score changes" | spec
-            -- | DELTA_MODE-SC-007: "a package whose ripple score changed = CHANGED" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-score SHALL annotate CHANGED when score changes" | spec
+            -- \| DELTA_MODE-SC-007: "a package whose ripple score changed = CHANGED" | spec
             -- Base: rs-lib-x has no transitive dependents.
             -- Head: rs-app-y -> rs-lib-x; rs-lib-x gains a transitive consumer.
             let pkgRsLibX =
@@ -7601,10 +7602,10 @@ spec = do
                                 Nothing ->
                                     pure ()
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
         -- NEW when the package is absent from the base graph.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-score JSON includes NEW when package absent from base" $ do
-            -- | DELTA_MODE-FR-005: "ripple-score SHALL annotate NEW when not in base graph" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-score SHALL annotate NEW when not in base graph" | spec
             let pkgRsFoundation =
                     mkPackageInfo
                         (mkPackageName "rs-foundation")
@@ -7663,10 +7664,10 @@ spec = do
                                 Nothing ->
                                     pure ()
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
         -- CHANGED marker when the total ripple score differs between base and head.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report JSON includes CHANGED when total ripple differs" $ do
-            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate CHANGED when total ripple changes" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-report SHALL annotate CHANGED when total ripple changes" | spec
             -- Base: two isolated packages (no edges) → small total ripple.
             -- Head: consumer-rr depends on base-rr → total ripple grows.
             let pkgRrBase =
@@ -7707,10 +7708,10 @@ spec = do
                             -- total ripple score increased (rr-consumer-pkg gained rr-base-pkg).
                             rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
 
-        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
+        -- \| DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
         -- UNCHANGED marker when both graphs have equal total ripple scores.
         it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report JSON includes UNCHANGED when total ripple equal" $ do
-            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate UNCHANGED when total ripple is equal" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-report SHALL annotate UNCHANGED when total ripple is equal" | spec
             let pkgRrStableA =
                     mkPackageInfo
                         (mkPackageName "rr-stable-a")
@@ -7745,15 +7746,15 @@ spec = do
         -- cabal-graph-9mb.5.3: REMOVED semantics — adversarial gap coverage
         -- -----------------------------------------------------------------------
 
-        -- | DELTA_MODE-FR-005 / SC-008: CmdHubScore Nothing includes REMOVED
+        -- \| DELTA_MODE-FR-005 / SC-008: CmdHubScore Nothing includes REMOVED
         -- marker for a package present in base but absent in head.
         --
         -- Current implementation: annotateHub iterates only over headResults,
         -- so base-only packages are never emitted as REMOVED entries.
         -- This test FAILS against the current stub.
         it "DELTA_MODE-FR-005/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes REMOVED for base-only package" $ do
-            -- | DELTA_MODE-FR-005: "hub-score-all SHALL emit REMOVED for packages absent in head" | spec
-            -- | DELTA_MODE-SC-008: "a package present in base but absent in head = Removed" | spec
+            -- \| DELTA_MODE-FR-005: "hub-score-all SHALL emit REMOVED for packages absent in head" | spec
+            -- \| DELTA_MODE-SC-008: "a package present in base but absent in head = Removed" | spec
             -- Base graph: hs-removed-lib (present).
             -- Head graph: hs-removed-lib has been removed; only hs-survivor remains.
             -- Delta output must contain "REMOVED" annotation for hs-removed-lib.
@@ -7790,14 +7791,14 @@ spec = do
                             -- Current stub only iterates head packages → never emits REMOVED → FAILS.
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
-        -- | DELTA_MODE-FR-005 / SC-008: CmdHubScore (Just pkg) returns Right RunResult
+        -- \| DELTA_MODE-FR-005 / SC-008: CmdHubScore (Just pkg) returns Right RunResult
         -- with "REMOVED" marker when pkg is present in base but absent in head.
         --
         -- Current implementation: calls hubScore headGraph pkg first, which returns
         -- Left UnknownPackage → propagated as Left → FAILS (expected Right).
         it "DELTA_MODE-FR-005/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score single-pkg returns Right with REMOVED when pkg absent from head" $ do
-            -- | DELTA_MODE-FR-005: "single hub-score SHALL return REMOVED when pkg absent from head" | spec
-            -- | DELTA_MODE-SC-008: "pkg in base but not in head = Removed" | spec
+            -- \| DELTA_MODE-FR-005: "single hub-score SHALL return REMOVED when pkg absent from head" | spec
+            -- \| DELTA_MODE-SC-008: "pkg in base but not in head = Removed" | spec
             -- Base: hs-ghost-pkg present. Head: hs-ghost-pkg removed.
             -- Expected: Right RunResult where rrOutput contains "REMOVED".
             -- Current: Left UnknownPackage (pkg not in head graph) → FAILS.
@@ -7833,14 +7834,14 @@ spec = do
                             -- DELTA_MODE-SC-008: output MUST contain "REMOVED".
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
-        -- | DELTA_MODE-FR-005 / SC-008: CmdRippleScore returns Right RunResult
+        -- \| DELTA_MODE-FR-005 / SC-008: CmdRippleScore returns Right RunResult
         -- with "REMOVED" marker when pkg is present in base but absent in head.
         --
         -- Current implementation: calls rippleScore headGraph pkg first, which returns
         -- Left UnknownPackage → propagated as Left → FAILS (expected Right).
         it "DELTA_MODE-FR-005/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-score returns Right with REMOVED when pkg absent from head" $ do
-            -- | DELTA_MODE-FR-005: "ripple-score SHALL return REMOVED when pkg absent from head" | spec
-            -- | DELTA_MODE-SC-008: "pkg in base but not in head = Removed" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-score SHALL return REMOVED when pkg absent from head" | spec
+            -- \| DELTA_MODE-SC-008: "pkg in base but not in head = Removed" | spec
             -- Base: rs-vanished-lib present with a consumer. Head: rs-vanished-lib removed.
             -- Expected: Right RunResult where rrOutput contains "REMOVED".
             -- Current: Left UnknownPackage → FAILS.
@@ -7884,7 +7885,7 @@ spec = do
                             -- DELTA_MODE-SC-008: output MUST contain "REMOVED".
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
-        -- | DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta JSON
+        -- \| DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta JSON
         -- includes per-item (per-row) NEW/REMOVED annotations tied to individual
         -- package rows, not only a single top-level status field.
         --
@@ -7893,9 +7894,9 @@ spec = do
         -- that individual package rows carry explicit delta annotations.
         -- This test FAILS against the current stub.
         it "DELTA_MODE-FR-005/SC-007+SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report JSON includes per-item NEW and REMOVED row annotations" $ do
-            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
-            -- | DELTA_MODE-SC-007: "a head-only row = NEW" | spec
-            -- | DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
+            -- \| DELTA_MODE-SC-007: "a head-only row = NEW" | spec
+            -- \| DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
             --
             -- Base graph: rr-old-lib + rr-shared-lib (rr-old-lib will be removed).
             -- Head graph: rr-new-lib + rr-shared-lib (rr-new-lib is brand new).
@@ -7944,16 +7945,16 @@ spec = do
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
-        -- | DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta Terminal
+        -- \| DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta Terminal
         -- output includes per-item NEW and REMOVED annotations for individual
         -- package rows.
         --
         -- Current implementation: renders the whole report without per-row delta
         -- markers in terminal output.  This test FAILS against the current code.
         it "DELTA_MODE-FR-005/SC-007/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report Terminal includes per-item NEW and REMOVED markers" $ do
-            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
-            -- | DELTA_MODE-SC-007: "a head-only row = NEW" | spec
-            -- | DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
+            -- \| DELTA_MODE-SC-007: "a head-only row = NEW" | spec
+            -- \| DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
             --
             -- Base graph: rr-term-old-lib + rr-term-shared-lib (rr-term-old-lib removed in head).
             -- Head graph: rr-term-new-lib + rr-term-shared-lib (rr-term-new-lib is brand new).
@@ -8002,16 +8003,16 @@ spec = do
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
-        -- | DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta HTML
+        -- \| DELTA_MODE-FR-005 / SC-007 / SC-008: CmdRippleReport delta HTML
         -- output includes per-item NEW and REMOVED annotations for individual
         -- package rows.
         --
         -- Current implementation: renders the whole report without per-row delta
         -- markers in HTML output.  This test FAILS against the current code.
         it "DELTA_MODE-FR-005/SC-007/SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report Html includes per-item NEW and REMOVED markers" $ do
-            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
-            -- | DELTA_MODE-SC-007: "a head-only row = NEW" | spec
-            -- | DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-report SHALL annotate each row as NEW/REMOVED/CHANGED/UNCHANGED" | spec
+            -- \| DELTA_MODE-SC-007: "a head-only row = NEW" | spec
+            -- \| DELTA_MODE-SC-008: "a base-only row = REMOVED" | spec
             --
             -- Base graph: rr-html-old-lib + rr-html-shared-lib (rr-html-old-lib removed in head).
             -- Head graph: rr-html-new-lib + rr-html-shared-lib (rr-html-new-lib is brand new).
@@ -8060,7 +8061,7 @@ spec = do
                             rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
-        -- | DELTA_MODE-FR-005 / cabal-graph-9mb.5.3: ripple-report row annotation
+        -- \| DELTA_MODE-FR-005 / cabal-graph-9mb.5.3: ripple-report row annotation
         -- must be CHANGED when any emitted row field changes, not only ripple score.
         --
         -- Current implementation: rowAnnotation in runOnGraphDelta CmdRippleReport
@@ -8081,7 +8082,7 @@ spec = do
         -- Actual (current bug): status == "UNCHANGED" (score-only comparison).
         -- This test FAILS on the current implementation -> RED.
         it "DELTA_MODE-FR-005 / cabal-graph-9mb.5.3: ripple-report rowStatuses CHANGED when fan-in changes with equal ripple score" $ do
-            -- | DELTA_MODE-FR-005: "ripple-report row SHALL be CHANGED when any emitted field changes" | spec
+            -- \| DELTA_MODE-FR-005: "ripple-report row SHALL be CHANGED when any emitted field changes" | spec
             let pkgRrRowShared =
                     mkPackageInfo
                         (mkPackageName "rr-row-shared")
@@ -8117,22 +8118,21 @@ spec = do
                             rrOutput rr
                                 `shouldSatisfy` T.isInfixOf "\"package\":\"rr-row-shared\",\"status\":\"CHANGED\""
 
-        -- Note on resolveDeltaRangeIO (DELTA_MODE-FR-001 / SC-005 / SC-006):
-        -- The IO variant in app/Main.hs (resolveDeltaRangeIO) mirrors the pure
-        -- resolveDeltaRange in CabalDepGraph.Delta exactly, lifted to IO.
-        -- The pure variant is already thoroughly tested via mock GitOps at
-        -- lines 5813-5915 above (DefaultDelta / ExplicitBase / ExplicitRange /
-        -- fallback / NoBaseBranch cases).  Process-level testing of resolveDeltaRangeIO
-        -- would require a real git repository and is not feasible in unit tests;
-        -- the pure-mirror pattern ensures behavioral parity without duplication.
+    -- Note on resolveDeltaRangeIO (DELTA_MODE-FR-001 / SC-005 / SC-006):
+    -- The IO variant in app/Main.hs (resolveDeltaRangeIO) mirrors the pure
+    -- resolveDeltaRange in CabalDepGraph.Delta exactly, lifted to IO.
+    -- The pure variant is already thoroughly tested via mock GitOps at
+    -- lines 5813-5915 above (DefaultDelta / ExplicitBase / ExplicitRange /
+    -- fallback / NoBaseBranch cases).  Process-level testing of resolveDeltaRangeIO
+    -- would require a real git repository and is not feasible in unit tests;
+    -- the pure-mirror pattern ensures behavioral parity without duplication.
 
     -- -----------------------------------------------------------------------
     -- HTML interactivity RED tests (bead cabal-graph-9mb.7.2)
     -- -----------------------------------------------------------------------
 
     describe "HTML interactivity (cabal-graph-9mb.7.2)" $ do
-
-        -- | OUTPUT_MODES-SC-010: why-depends HTML tree nodes are collapsible.
+        -- \| OUTPUT_MODES-SC-010: why-depends HTML tree nodes are collapsible.
         -- renderWhyDependsHtml must emit data-wd-collapsible attributes on <li>
         -- nodes that have children, plus an inline <script> block that wires up
         -- the click-to-toggle behaviour.
@@ -8167,7 +8167,7 @@ spec = do
                 -- Must include a <script> block that wires up click-to-toggle.
                 T.isInfixOf "<script>" html `shouldBe` True
 
-        -- | OUTPUT_MODES-SC-011: ripple-report HTML table columns are sortable.
+        -- \| OUTPUT_MODES-SC-011: ripple-report HTML table columns are sortable.
         -- renderRippleReportHtml must emit data-sortable attributes on <th>
         -- elements (or equivalent hook) and include an inline <script> block
         -- that wires up click-to-sort behaviour.
@@ -8212,7 +8212,7 @@ spec = do
                 -- Must include a <script> block that enables column sorting.
                 T.isInfixOf "<script>" html `shouldBe` True
 
-        -- | EVOLUTION_MODE-SC-009 / FR-006: runEvolutionCommand with Html output
+        -- \| EVOLUTION_MODE-SC-009 / FR-006: runEvolutionCommand with Html output
         -- returns an HTML document containing chart markers, not plain text.
         -- renderEvolutionSeries currently always produces plain "SHA value\n" lines.
         -- RED: HTML marker assertions fail on the current implementation.
@@ -8221,17 +8221,17 @@ spec = do
                 sha2EvoT = "ffff666666666666666666666666666666666666"
                 sha1Evo = case mkCommitSHA sha1EvoT of
                     Right s -> s
-                    Left e  -> error $ "bad sha1 in SC-009: " <> e
+                    Left e -> error $ "bad sha1 in SC-009: " <> e
                 sha2Evo = case mkCommitSHA sha2EvoT of
                     Right s -> s
-                    Left e  -> error $ "bad sha2 in SC-009: " <> e
+                    Left e -> error $ "bad sha2 in SC-009: " <> e
                 fakeTS1Evo = UTCTime (fromGregorian 2025 1 1) 0
                 fakeTS2Evo = UTCTime (fromGregorian 2025 1 2) 0
                 rangeEvo = EvolutionRange (mkRev "evo-from") (mkRev "evo-to")
                 ioOpsEvo =
                     GitOps
                         { listFiles = \_rev -> pure []
-                        , readFile  = \_rev _path -> pure ""
+                        , readFile = \_rev _path -> pure ""
                         , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
                         , logCabalCommits = \from to ->
                             if from == erFrom rangeEvo && to == erTo rangeEvo
@@ -8240,11 +8240,11 @@ spec = do
                         }
                 optsEvo =
                     CliOptions
-                        { cliCommand   = CmdRippleReport
+                        { cliCommand = CmdRippleReport
                         , cliEvolution = Just rangeEvo
-                        , cliDelta     = Nothing
-                        , cliOutput    = Html
-                        , cliLint      = Nothing
+                        , cliDelta = Nothing
+                        , cliOutput = Html
+                        , cliLint = Nothing
                         }
 
             it "EVOLUTION_MODE-SC-009: Html evolution output contains data-evolution-chart marker" $ do
@@ -8269,7 +8269,7 @@ spec = do
                         -- Plain text series will NOT contain this -> RED failure.
                         T.isInfixOf "<script>" txt `shouldBe` True
 
-            -- | EVOLUTION_MODE-FR-006 / EVOLUTION_MODE-SC-009: Interactive line-chart hooks.
+            -- \| EVOLUTION_MODE-FR-006 / EVOLUTION_MODE-SC-009: Interactive line-chart hooks.
             -- Beyond a bare table marker, the HTML must carry specific interactive-chart
             -- data attributes so that the browser JS can wire zoom and tooltip behaviour,
             -- and must include an SVG/polyline element for the actual line chart rendering.
@@ -8280,17 +8280,17 @@ spec = do
                     sha2LcT = "bbbb222222222222222222222222222222222222"
                     sha1Lc = case mkCommitSHA sha1LcT of
                         Right s -> s
-                        Left e  -> error $ "bad sha1 in line-chart: " <> e
+                        Left e -> error $ "bad sha1 in line-chart: " <> e
                     sha2Lc = case mkCommitSHA sha2LcT of
                         Right s -> s
-                        Left e  -> error $ "bad sha2 in line-chart: " <> e
+                        Left e -> error $ "bad sha2 in line-chart: " <> e
                     fakeTS1Lc = UTCTime (fromGregorian 2025 3 1) 0
                     fakeTS2Lc = UTCTime (fromGregorian 2025 3 2) 0
                     rangeLc = EvolutionRange (mkRev "lc-from") (mkRev "lc-to")
                     ioOpsLc =
                         GitOps
                             { listFiles = \_rev -> pure []
-                            , readFile  = \_rev _path -> pure ""
+                            , readFile = \_rev _path -> pure ""
                             , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
                             , logCabalCommits = \from to ->
                                 if from == erFrom rangeLc && to == erTo rangeLc
@@ -8299,11 +8299,11 @@ spec = do
                             }
                     optsLc =
                         CliOptions
-                            { cliCommand   = CmdRippleReport
+                            { cliCommand = CmdRippleReport
                             , cliEvolution = Just rangeLc
-                            , cliDelta     = Nothing
-                            , cliOutput    = Html
-                            , cliLint      = Nothing
+                            , cliDelta = Nothing
+                            , cliOutput = Html
+                            , cliLint = Nothing
                             }
 
                 it "EVOLUTION_MODE-FR-006/SC-009: Html evolution output contains data-evolution-zoom marker" $ do
@@ -8446,7 +8446,7 @@ spec = do
         -- cabal-graph-9mb.9.3: Terminal.renderDeltaTerminalSuffix tests
         -- -----------------------------------------------------------------------
         describe "cabal-graph-9mb.9.3: Terminal.renderDeltaTerminalSuffix" $ do
-            -- | Lock that the suffix appends exactly "-- delta: <STATUS>" once.
+            -- \| Lock that the suffix appends exactly "-- delta: <STATUS>" once.
             it "appends \"-- delta: CHANGED\" exactly once for Changed annotation" $
                 let base = "some output\n"
                     result = renderDeltaTerminalSuffix base Changed
@@ -8808,10 +8808,10 @@ multiComponentCabalBytes =
             , "  hs-source-dirs:   bench"
             , "  other-modules:    MultiComp.BenchHelper"
             , "  build-depends:"
-             , "      base       >=4.17 && <5"
-             , "    , multi-comp"
-             , "    , criterion  >=1.6  && <2"
-             , "  if flag(profiling)"
-             , "    build-depends: statistics >=0.15 && <1"
-             , "  default-language: GHC2021"
-              ]
+            , "      base       >=4.17 && <5"
+            , "    , multi-comp"
+            , "    , criterion  >=1.6  && <2"
+            , "  if flag(profiling)"
+            , "    build-depends: statistics >=0.15 && <1"
+            , "  default-language: GHC2021"
+            ]

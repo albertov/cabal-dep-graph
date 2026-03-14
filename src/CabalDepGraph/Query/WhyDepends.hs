@@ -152,7 +152,8 @@ countInteger ::
     PackageName ->
     Integer
 countInteger fwdMap start goal =
-    let -- Step 1: relevance pruning
+    let
+        -- Step 1: relevance pruning
         reachableFromStart = reachableSet fwdMap start
         -- Build reverse graph restricted to reachable-from-start nodes
         revMap = buildReverse fwdMap reachableFromStart
@@ -164,7 +165,8 @@ countInteger fwdMap start goal =
             Map.mapWithKey
                 (\_ vs -> Set.filter (`Set.member` relevant) vs)
                 (Map.filterWithKey (\k _ -> Set.member k relevant) fwdMap)
-     in if Set.null relevant
+     in
+        if Set.null relevant
             then 0
             else case topoOrder subMap relevant of
                 Just order ->
@@ -174,7 +176,7 @@ countInteger fwdMap start goal =
                     -- Cyclic: fall back to simple-path DFS
                     dfsCount subMap start goal
 
-{- | BFS/DFS reachability from a source in fwdMap (deterministic). -}
+-- | BFS/DFS reachability from a source in fwdMap (deterministic).
 reachableSet ::
     Map.Map PackageName (Set.Set PackageName) ->
     PackageName ->
@@ -188,7 +190,7 @@ reachableSet fwdMap src = go (Set.singleton src) [src]
             visited' = foldl' (flip Set.insert) visited newNbrs
          in go visited' (queue <> newNbrs)
 
-{- | Build a reverse adjacency map restricted to a node set. -}
+-- | Build a reverse adjacency map restricted to a node set.
 buildReverse ::
     Map.Map PackageName (Set.Set PackageName) ->
     Set.Set PackageName ->
@@ -203,13 +205,15 @@ buildReverse fwdMap nodes =
 
 {- | Attempt a topological sort (Kahn's algorithm) of the subgraph.
 Returns @Just order@ if acyclic, @Nothing@ if a cycle is detected.
-Order is deterministic (lexicographic tie-break via Set.toAscList). -}
+Order is deterministic (lexicographic tie-break via Set.toAscList).
+-}
 topoOrder ::
     Map.Map PackageName (Set.Set PackageName) ->
     Set.Set PackageName ->
     Maybe [PackageName]
 topoOrder subMap nodes =
-    let -- Compute in-degree for each node in the subgraph
+    let
+        -- Compute in-degree for each node in the subgraph
         inDeg =
             foldl'
                 ( \acc n ->
@@ -223,7 +227,8 @@ topoOrder subMap nodes =
                 nodes
         -- Initial queue: zero in-degree nodes, sorted for determinism
         zeroIn = Set.fromList [n | (n, d) <- Map.toAscList inDeg, d == 0]
-     in kahn (Set.size nodes) inDeg zeroIn []
+     in
+        kahn (Set.size nodes) inDeg zeroIn []
   where
     kahn total _ queue acc
         | Set.null queue =
@@ -247,7 +252,8 @@ topoOrder subMap nodes =
          in kahn total inDeg' queue'' acc'
 
 {- | Dynamic-programming path count on a DAG. Processes nodes in topological
-order; @dp[n]@ = number of simple paths from @n@ to @goal@ in subgraph. -}
+order; @dp[n]@ = number of simple paths from @n@ to @goal@ in subgraph.
+-}
 dpCount ::
     Map.Map PackageName (Set.Set PackageName) ->
     [PackageName] ->
@@ -274,7 +280,7 @@ dpCount subMap order start goal =
                 revOrder
      in fromMaybe 0 (Map.lookup start dpFinal)
 
-{- | Simple-path DFS count (fallback for cyclic subgraphs). -}
+-- | Simple-path DFS count (fallback for cyclic subgraphs).
 dfsCount ::
     Map.Map PackageName (Set.Set PackageName) ->
     PackageName ->

@@ -9,11 +9,12 @@ import Data.Text.IO qualified as TIO
 import System.Environment (getArgs)
 import System.Exit (exitSuccess, exitWith)
 
--- | Thin wrapper: parse CLI args, dispatch via 'runCliOptionsResult', and
--- print output then exit with the result's exit code, or propagate errors
--- as 'ExitFailure'.
---
--- All dispatch logic lives in 'CabalDepGraph.App.runCliOptionsResult'.
+{- | Thin wrapper: parse CLI args, dispatch via 'runCliOptionsResult', and
+print output then exit with the result's exit code, or propagate errors
+as 'ExitFailure'.
+
+All dispatch logic lives in 'CabalDepGraph.App.runCliOptionsResult'.
+-}
 main :: IO ()
 main = do
     args <- getArgs

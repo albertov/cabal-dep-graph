@@ -110,7 +110,10 @@ emitProgressLine h current total sha = do
 -- | Format a progress message containing the \"progress\" token.
 progressMsg :: Int -> Int -> Text -> Text
 progressMsg current total sha =
-    "progress " <> T.pack (show current) <> "/" <> T.pack (show total)
+    "progress "
+        <> T.pack (show current)
+        <> "/"
+        <> T.pack (show total)
         <> " "
         <> sha
 

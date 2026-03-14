@@ -114,7 +114,6 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (SomeException, evaluate, try)
 import Data.Aeson (Value, encode, object, toJSON, (.=))
-import Data.Foldable (toList)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as AesonKM
 import Data.Either (partitionEithers)
@@ -1208,11 +1207,11 @@ renderEvolutionJson pts =
 
     -- \| Decode the value text as JSON and produce collision-free metric fields.
     --
-    -- * Object root → keyed numbers from object fields; any numbers derived
+    -- \* Object root → keyed numbers from object fields; any numbers derived
     --   from nested arrays are aggregated into a single @"metrics"@ array if
     --   non-empty, avoiding duplicate-key collisions.
-    -- * Array root → all numbers gathered into a single @"metrics"@ array.
-    -- * Bare number root → single @("metric", n)@ pair.
+    -- \* Array root → all numbers gathered into a single @"metrics"@ array.
+    -- \* Bare number root → single @("metric", n)@ pair.
     extractNumericFields :: Text -> [(Aeson.Key, Aeson.Value)]
     extractNumericFields txt =
         case Aeson.decode (TLE.encodeUtf8 (TL.fromStrict txt)) of
@@ -1234,9 +1233,9 @@ renderEvolutionJson pts =
     --   * @keyedPairs@ – direct @Number@ fields under their own keys.
     --   * @arrayNumbers@ – numbers harvested from nested arrays (to be
     --     aggregated by the caller into a single @"metrics"@ array).
-    collectFromObject
-        :: AesonKM.KeyMap Aeson.Value
-        -> ([(Aeson.Key, Aeson.Value)], [Aeson.Value])
+    collectFromObject ::
+        AesonKM.KeyMap Aeson.Value ->
+        ([(Aeson.Key, Aeson.Value)], [Aeson.Value])
     collectFromObject km =
         let directNums =
                 [ (k, n)
@@ -1260,7 +1259,7 @@ renderEvolutionJson pts =
     gatherNumbers (Aeson.Object km) =
         concatMap (gatherNumbers . snd) (AesonKM.toList km)
     gatherNumbers (Aeson.Array arr) =
-        concatMap gatherNumbers (toList arr)
+        concatMap gatherNumbers arr
     gatherNumbers _ = []
 
 -- | Build the dependency graph at a given revision in IO.

@@ -1,16 +1,17 @@
--- | Deterministic synthetic DAG fixtures for benchmarking.
---
--- Generates chain + fan-out DAGs of configurable sizes.  The topology
--- is intentionally varied so each query exercises a realistic code path:
---
---   * A linear chain ensures non-trivial depth and blast-radius answers.
---   * Fan-out from a root ensures non-trivial hub-score answers.
---   * Module counts grow linearly with index so dep-weight sums are
---     non-degenerate.
---
--- 'mkSyntheticGraph' returns @Either Text SyntheticGraph@ so that
--- callers at the IO boundary can handle construction failures without
--- any pure @error@ calls in this module.
+{- | Deterministic synthetic DAG fixtures for benchmarking.
+
+Generates chain + fan-out DAGs of configurable sizes.  The topology
+is intentionally varied so each query exercises a realistic code path:
+
+  * A linear chain ensures non-trivial depth and blast-radius answers.
+  * Fan-out from a root ensures non-trivial hub-score answers.
+  * Module counts grow linearly with index so dep-weight sums are
+    non-degenerate.
+
+'mkSyntheticGraph' returns @Either Text SyntheticGraph@ so that
+callers at the IO boundary can handle construction failures without
+any pure @error@ calls in this module.
+-}
 module Fixtures (
     -- * Fixture sizes
     SyntheticGraph (..),
@@ -30,8 +31,8 @@ import CabalDepGraph.Types (
     mkPackageName,
  )
 import Data.Set (Set)
-import qualified Data.Set as Set
-import qualified Data.Text as T
+import Data.Set qualified as Set
+import Data.Text qualified as T
 
 ------------------------------------------------------------------------
 -- Synthetic graph descriptor
@@ -50,14 +51,15 @@ data SyntheticGraph = SyntheticGraph
     -- ^ A mid-chain package (roughly halfway through the chain).
     }
 
--- | Build a synthetic graph of the given size.
---
--- Topology: linear chain root → pkg1 → pkg2 → … → leaf, plus each even
--- package additionally depends on the next-odd package (creates a fan that
--- makes blast-radius and hub-score non-trivial).
---
--- Returns @Left@ with a descriptive message if @n < 2@ (invalid size) or
--- if 'buildGraph' detects a structural inconsistency in the fixture.
+{- | Build a synthetic graph of the given size.
+
+Topology: linear chain root → pkg1 → pkg2 → … → leaf, plus each even
+package additionally depends on the next-odd package (creates a fan that
+makes blast-radius and hub-score non-trivial).
+
+Returns @Left@ with a descriptive message if @n < 2@ (invalid size) or
+if 'buildGraph' detects a structural inconsistency in the fixture.
+-}
 mkSyntheticGraph :: Int -> Either T.Text SyntheticGraph
 mkSyntheticGraph n
     | n < 2 =
@@ -107,17 +109,19 @@ mkPkgName i = mkPackageName ("pkg-" <> T.pack (show i))
 pkgPath :: Int -> FilePath
 pkgPath i = "pkg-" <> show i <> "/pkg-" <> show i <> ".cabal"
 
--- | Each package has a deterministic module count: 1 + (i `mod` 20).
--- This ensures counts are non-zero and vary across packages.
+{- | Each package has a deterministic module count: 1 + (i `mod` 20).
+This ensures counts are non-zero and vary across packages.
+-}
 moduleCountFor :: Int -> Int
 moduleCountFor i = 1 + (i `mod` 20)
 
--- | Build the internal dependency set for package @i@ in a graph of size @n@.
---
--- Topology:
---   * Package @i@ depends on package @i+1@ if @i+1 < n@ (linear chain).
---   * Package @i@ additionally depends on package @i+2@ if @i@ is even
---     and @i+2 < n@ (skip edges, creating fan-in at odd packages).
+{- | Build the internal dependency set for package @i@ in a graph of size @n@.
+
+Topology:
+  * Package @i@ depends on package @i+1@ if @i+1 < n@ (linear chain).
+  * Package @i@ additionally depends on package @i+2@ if @i@ is even
+    and @i+2 < n@ (skip edges, creating fan-in at odd packages).
+-}
 depsFor :: [PackageName] -> Int -> Int -> Set PackageName
 depsFor names i n =
     let chain = [i + 1 | i + 1 < n]

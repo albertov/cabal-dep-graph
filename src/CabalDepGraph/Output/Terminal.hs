@@ -19,9 +19,11 @@ module CabalDepGraph.Output.Terminal (
     renderDepthTerminal,
     renderHubScoreTerminal,
     renderRippleReportTerminal,
+
     -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
     renderDepWeightTerminal,
     renderRippleScoreTerminal,
+
     -- * Delta / evolution terminal helpers (cabal-graph-9mb.9.3)
     renderDeltaTerminalSuffix,
     renderEvolutionSeriesTerminal,

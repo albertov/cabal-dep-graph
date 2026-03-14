@@ -1,29 +1,23 @@
--- | Metrics-only benchmark suite for dependency query functions.
---
--- Covers all major query APIs over deterministic synthetic DAG fixtures
--- of 64, 128, and 256 packages.  No performance budget enforcement or
--- threshold gating is performed; this suite gathers timing metrics only.
---
--- Each benchmark adapter reduces its result to a scalar @Int@ so
--- Criterion can force the work without requiring 'NFData' instances on
--- result types.
---
--- Fixtures are constructed in 'IO' via 'mkSyntheticGraph'; any
--- construction failure is reported to stderr via 'die' before
--- benchmarks run.
+{- | Metrics-only benchmark suite for dependency query functions.
+
+Covers all major query APIs over deterministic synthetic DAG fixtures
+of 64, 128, and 256 packages.  No performance budget enforcement or
+threshold gating is performed; this suite gathers timing metrics only.
+
+Each benchmark adapter reduces its result to a scalar @Int@ so
+Criterion can force the work without requiring 'NFData' instances on
+result types.
+
+Fixtures are constructed in 'IO' via 'mkSyntheticGraph'; any
+construction failure is reported to stderr via 'die' before
+benchmarks run.
+-}
 module Main (main) where
 
-import Fixtures (
-    SyntheticGraph (..),
-    leafPkg,
-    midPkg,
-    mkSyntheticGraph,
-    rootPkg,
- )
 import CabalDepGraph.Graph (DepGraph)
 import CabalDepGraph.Query.BlastRadius (blastRadius)
-import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.DepWeight (depWeight)
+import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.HubScore (hubScore)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore)
@@ -41,7 +35,14 @@ import CabalDepGraph.Score.Types (
  )
 import CabalDepGraph.Types (PackageName, unModuleCount)
 import Criterion.Main
-import qualified Data.Text as T
+import Data.Text qualified as T
+import Fixtures (
+    SyntheticGraph (..),
+    leafPkg,
+    midPkg,
+    mkSyntheticGraph,
+    rootPkg,
+ )
 import System.Exit (die)
 
 ------------------------------------------------------------------------
@@ -66,8 +67,9 @@ main = do
 -- Fixture construction at IO boundary
 ------------------------------------------------------------------------
 
--- | Build all benchmark fixtures, failing fast with a clear stderr
--- message if any fixture cannot be constructed.
+{- | Build all benchmark fixtures, failing fast with a clear stderr
+message if any fixture cannot be constructed.
+-}
 loadFixtures :: IO [SyntheticGraph]
 loadFixtures = mapM loadOne [64, 128, 256]
   where

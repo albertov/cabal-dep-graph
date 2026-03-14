@@ -84,14 +84,14 @@ consulting @visited@, so memoisation and cycle-guarding coexist safely.
 Returns @([pkg], 1)@ for a leaf (no unvisited neighbours).
 -}
 memoLongest ::
+    -- | Forward adjacency map.
     Map PackageName (Set PackageName) ->
-    -- ^ Forward adjacency map.
+    -- | Visited set (cycle guard).
     Set PackageName ->
-    -- ^ Visited set (cycle guard).
+    -- | Memo cache keyed by package.
     Map PackageName ([PackageName], Int) ->
-    -- ^ Memo cache keyed by package.
+    -- | Starting package.
     PackageName ->
-    -- ^ Starting package.
     (([PackageName], Int), Map PackageName ([PackageName], Int))
 memoLongest fwdMap visited memo pkg =
     case Map.lookup pkg memo of

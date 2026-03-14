@@ -15,8 +15,8 @@ import CabalDepGraph.Score.Types (
     unRippleScore,
  )
 import CabalDepGraph.Types (ModuleCount, PackageName, mkModuleCount, unModuleCount)
-import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 
 {- | Build full ripple report for all packages.
@@ -51,7 +51,8 @@ mkRow ::
     PackageName ->
     RippleReportRow
 mkRow fwdMap revMap modCounts pkg =
-    let -- Blast set: all packages reachable from pkg in reverse graph,
+    let
+        -- Blast set: all packages reachable from pkg in reverse graph,
         -- excluding pkg itself.
         blastSet = Set.delete pkg (reachableFrom revMap pkg)
         blastRadius = Set.size blastSet
@@ -67,7 +68,8 @@ mkRow fwdMap revMap modCounts pkg =
         fanOut = maybe 0 Set.size (Map.lookup pkg fwdMap)
         -- Module count for this package, defaulting to 0 if absent.
         mc = fromMaybe (mkModuleCount 0) (Map.lookup pkg modCounts)
-     in RippleReportRow
+     in
+        RippleReportRow
             { rrName = pkg
             , rrRippleScore = mkRippleScore rippleTotal
             , rrBlastRadius = blastRadius
@@ -125,7 +127,7 @@ reachableFrom adjMap start = go Set.empty [start]
                 neighbours = maybe [] Set.toList (Map.lookup x adjMap)
              in go visited' (neighbours <> xs)
 
-{- | Look up the module count for a package, returning 0 if absent. -}
+-- | Look up the module count for a package, returning 0 if absent.
 lookupModCount :: Map.Map PackageName ModuleCount -> PackageName -> Int
 lookupModCount modCounts p =
     maybe 0 unModuleCount (Map.lookup p modCounts)
