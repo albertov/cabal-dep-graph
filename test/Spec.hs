@@ -4462,12 +4462,26 @@ spec = describe "CabalDepGraph scaffold" $ do
                         rows = rrRows result
                     -- SC-001: exactly 20 rows
                     length rows `shouldBe` 20
+                    -- FR-001: rrName set matches exactly the 20 fixture package names
+                    -- RIPPLE_REPORT-FR-001: column `name` present for each package
+                    -- RIPPLE_REPORT-SC-001: all columns populated — name included
+                    let expectedNames =
+                            Set.fromList $
+                                map mkPackageName $
+                                    map T.pack $
+                                        ["chain-01", "chain-02", "chain-03", "chain-04", "chain-05", "chain-06", "chain-07"]
+                                            ++ ["extra-" <> pad2 i | i <- [1 .. 13 :: Int]]
+                        actualNames = Set.fromList (map rrName rows)
+                    actualNames `shouldBe` expectedNames
                     -- FR-001: ordering is non-increasing by ripple score
                     let scores = map (unRippleScore . rrRippleScore) rows
                     scores `shouldBe` sortBy (comparing Down) scores
-                    -- FR-001: every row has all columns populated with expected values
+                    -- FR-001 / SC-001: every row has all columns populated with expected values,
+                    -- including explicit per-row rrName validation
                     forM_ rows $ \row -> do
                         let n = T.unpack (unPackageName (rrName row))
+                        -- RIPPLE_REPORT-FR-001: rrName is one of the 20 known package names
+                        rrName row `shouldSatisfy` (`Set.member` expectedNames)
                         unModuleCount (rrModules row) `shouldBe` 1
                         rrFanOut row `shouldBe` expectedFanOut n
                         rrFanIn row `shouldBe` expectedFanIn n
