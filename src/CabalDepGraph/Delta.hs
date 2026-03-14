@@ -6,10 +6,12 @@ module CabalDepGraph.Delta (
     packageAnnotations,
     edgeAnnotations,
     metricDeltaFor,
+    resolveDeltaRange,
 ) where
 
+import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph, unDepGraph)
-import CabalDepGraph.Types (AppError, Delta (..), DeltaAnnotation (..), PackageName)
+import CabalDepGraph.Types (AppError (..), Delta (..), DeltaAnnotation (..), DeltaRange (..), PackageName, Rev)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -104,3 +106,27 @@ metricDeltaFor pkg metric base hd = do
     headVal <- metric hd pkg
     let ann = if baseVal == headVal then Unchanged else Changed
     Right (Delta{deltaBase = baseVal, deltaHead = headVal}, headVal - baseVal, ann)
+
+{- | Resolve a 'DeltaRange' to a concrete @(base, head)@ revision pair.
+
+Behaviour by constructor:
+
+  * 'DefaultDelta'      — calls @mergeBase "main" "HEAD"@ and returns
+                          @(mergeBaseResult, "HEAD")@.
+                          Falls back to @"master"@ when @"main"@ fails.
+  * 'ExplicitBase' b    — calls @mergeBase b "HEAD"@ and returns
+                          @(mergeBaseResult, "HEAD")@.
+  * 'ExplicitRange' b h — returns @(b, h)@ directly, bypassing
+                          'mergeBase' entirely.
+
+DELTA_MODE-SC-005 / DELTA_MODE-SC-006
+DELTA_MODE-FR-006: Resolves the delta range to concrete git revisions
+-}
+resolveDeltaRange ::
+    (Show e) =>
+    GitOps (Either e) ->
+    DeltaRange ->
+    Either AppError (Rev, Rev)
+-- NOTE: Show e will be used in the GREEN implementation to surface git errors.
+resolveDeltaRange _ops _range =
+    Left (GitError "resolveDeltaRange: not implemented")

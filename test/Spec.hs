@@ -4,7 +4,7 @@ import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
-import CabalDepGraph.Delta (Edge, edgeAnnotations, metricDeltaFor, packageAnnotations)
+import CabalDepGraph.Delta (Edge, edgeAnnotations, metricDeltaFor, packageAnnotations, resolveDeltaRange)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
@@ -4456,6 +4456,77 @@ spec = describe "CabalDepGraph scaffold" $ do
                             diff `shouldBe` 3
                             -- values differ → Changed
                             ann `shouldBe` Changed
+
+        -- \| DELTA_MODE-SC-005: DefaultDelta resolves via mergeBase("main","HEAD")
+        -- and returns (mergeBaseResult, "HEAD").
+        --
+        -- The mock ops captures the mergeBase call: if called with exactly
+        -- ("main","HEAD") it returns a fixed base rev; any other call returns Left.
+        --
+        -- RED: stub returns Left (GitError "resolveDeltaRange: not implemented")
+        -- instead of Right (base, HEAD) → shouldBe assertion fails.
+        it "DELTA_MODE-SC-005: DefaultDelta calls mergeBase(main,HEAD) and returns (base,HEAD)" $ do
+            let expectedBase = mkRev "deadbeef1234"
+                ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \r1 r2 ->
+                            if r1 == mkRev "main" && r2 == mkRev "HEAD"
+                                then Right expectedBase
+                                else Left ("unexpected mergeBase args: " <> show (r1, r2))
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            -- DELTA_MODE-SC-005: result must be the merge-base plus HEAD
+            resolveDeltaRange ops DefaultDelta
+                `shouldBe` Right (expectedBase, mkRev "HEAD")
+
+        -- \| DELTA_MODE-SC-006: ExplicitRange bypasses mergeBase entirely
+        -- and returns the two explicit revisions unchanged.
+        --
+        -- The mock ops rejects any mergeBase call with Left so the test would
+        -- also catch an implementation that accidentally calls mergeBase.
+        --
+        -- RED: stub returns Left (GitError "resolveDeltaRange: not implemented")
+        -- instead of Right (base, head) → shouldBe assertion fails.
+        it "DELTA_MODE-SC-006: ExplicitRange bypasses mergeBase and returns explicit revs" $ do
+            let explicitBase = mkRev "v1.0.0"
+                explicitHead = mkRev "v2.0.0"
+                ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \_ _ -> Left "mergeBase must not be called for ExplicitRange"
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            -- DELTA_MODE-SC-006: result must be the explicit revisions verbatim
+            resolveDeltaRange ops (ExplicitRange explicitBase explicitHead)
+                `shouldBe` Right (explicitBase, explicitHead)
+
+        -- \| DELTA_MODE-SC-005 robustness: when main fails, fallback to master.
+        --
+        -- The mock ops returns Left when called with "main", but Right when
+        -- called with "master".  resolveDeltaRange must retry with "master".
+        --
+        -- RED: stub always returns Left (GitError ...) → shouldBe fails.
+        it "DELTA_MODE-SC-005 (fallback): DefaultDelta falls back to master when main fails" $ do
+            let expectedBase = mkRev "fallbacksha"
+                ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \r1 r2 ->
+                            if r1 == mkRev "master" && r2 == mkRev "HEAD"
+                                then Right expectedBase
+                                else Left ("no such ref: " <> show r1)
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            -- DELTA_MODE-SC-005 fallback: result must use master merge-base + HEAD
+            resolveDeltaRange ops DefaultDelta
+                `shouldBe` Right (expectedBase, mkRev "HEAD")
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
