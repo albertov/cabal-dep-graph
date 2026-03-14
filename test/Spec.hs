@@ -6176,6 +6176,94 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right rr ->
                     rrExitCode rr `shouldBe` ExitFailure 1
 
+        -- ----------------------------------------------------------------
+        -- (d) cabal-graph-9mb.4.3: Lint gating for DepWeight, Depth, and
+        --     RippleReport/max-increase paths
+        -- ----------------------------------------------------------------
+
+        -- | OUTPUT_MODES-FR-006: CmdDepWeight with lint lcMaxDepWeight=Just 10
+        -- on the fixture graph where pkg-a totalWeight=15 (pkg-a+b+c = 5+5+5)
+        -- must return ExitFailure 1 because 15 > 10.
+        -- RED: runOnGraph for CmdDepWeight currently always returns ExitSuccess;
+        -- the lcMaxDepWeight threshold is not wired into the dispatch arm.
+        it "OUTPUT_MODES-FR-006: cabal-graph-9mb.4.3 CmdDepWeight lint lcMaxDepWeight=10 yields ExitFailure 1 when totalWeight=15" $ do
+            let lintCfg =
+                    LintConfig
+                        { lcMaxRippleScore = Nothing
+                        , lcMaxDepWeight = Just 10
+                        , lcMaxDepth = Nothing
+                        , lcMaxIncrease = Nothing
+                        }
+                opts =
+                    CliOptions
+                        { cliCommand = CmdDepWeight (mkPackageName "pkg-a")
+                        , cliDelta = Nothing
+                        , cliEvolution = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Just lintCfg
+                        }
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr ->
+                    rrExitCode rr `shouldBe` ExitFailure 1
+
+        -- | OUTPUT_MODES-FR-006: CmdDepth Nothing (whole-graph depth) with lint
+        -- lcMaxDepth=Just 1 on the fixture graph (pkg-a->pkg-b->pkg-c = depth 2)
+        -- must return ExitFailure 1 because 2 > 1.
+        -- RED: runOnGraph for CmdDepth Nothing currently always returns ExitSuccess;
+        -- the lcMaxDepth threshold is not wired into the dispatch arm.
+        it "OUTPUT_MODES-FR-006: cabal-graph-9mb.4.3 CmdDepth Nothing lint lcMaxDepth=1 yields ExitFailure 1 when graphDepth=2" $ do
+            let lintCfg =
+                    LintConfig
+                        { lcMaxRippleScore = Nothing
+                        , lcMaxDepWeight = Nothing
+                        , lcMaxDepth = Just 1
+                        , lcMaxIncrease = Nothing
+                        }
+                opts =
+                    CliOptions
+                        { cliCommand = CmdDepth Nothing
+                        , cliDelta = Nothing
+                        , cliEvolution = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Just lintCfg
+                        }
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr ->
+                    rrExitCode rr `shouldBe` ExitFailure 1
+
+        -- | OUTPUT_MODES-FR-006 / OUTPUT_MODES-FR-007 bridge:
+        -- CmdRippleReport with cliDelta=Just DefaultDelta and lint
+        -- lcMaxIncrease=Just 0 must return ExitFailure 1, proving the
+        -- max-increase path through checkLintDelta is not dead in the runner.
+        -- RED: lintExitCode only calls checkLint (absolute ripple-score threshold)
+        -- and ignores lcMaxIncrease entirely, so ExitSuccess is always returned
+        -- even when every package's ripple score has increased by more than 0.
+        it "OUTPUT_MODES-FR-006/FR-007: cabal-graph-9mb.4.3 CmdRippleReport with delta and lcMaxIncrease=0 yields ExitFailure 1" $ do
+            let lintCfg =
+                    LintConfig
+                        { lcMaxRippleScore = Nothing
+                        , lcMaxDepWeight = Nothing
+                        , lcMaxDepth = Nothing
+                        , lcMaxIncrease = Just 0
+                        }
+                opts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Just lintCfg
+                        }
+            case runOnGraph opts graph of
+                Left err ->
+                    expectationFailure $ "expected Right but got Left: " <> show err
+                Right rr ->
+                    rrExitCode rr `shouldBe` ExitFailure 1
+
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
 Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
