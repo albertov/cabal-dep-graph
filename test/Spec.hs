@@ -80,9 +80,9 @@ import CabalDepGraph.Types (
     unPackageName,
     unRev,
  )
-import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr)
-import Control.Exception (evaluate)
-import Control.Monad (forM_)
+import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
+import Control.Exception (SomeException, bracket, catch, evaluate, try)
+import Control.Monad (forM_, void)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -100,9 +100,12 @@ import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Time.Calendar (fromGregorian)
 import Data.Time.Clock (UTCTime (..))
-import System.Directory (doesDirectoryExist, doesFileExist)
+import System.Directory (doesDirectoryExist, doesFileExist, getTemporaryDirectory, removeFile)
 import System.Exit (ExitCode (..))
+import System.IO (BufferMode (..), hClose, hFlush, hSetBuffering, openTempFile, stderr)
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Process (readProcess)
+import qualified System.IO as SysIO
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck qualified as QC
@@ -3766,6 +3769,54 @@ spec = describe "CabalDepGraph scaffold" $ do
                 msg = appErrorToStderr (InvalidRevision rev reason)
             T.isInfixOf "deadbeef" msg `shouldBe` True
             T.isInfixOf "unknown ref" msg `shouldBe` True
+
+        -- | ERROR_HANDLING-SC-005: printAppErrorAndExit exits with ExitFailure 1.
+        -- RED: stub calls exitSuccess, so ExitSuccess is thrown — not ExitFailure 1.
+        it "ERROR_HANDLING-SC-005: printAppErrorAndExit exits with ExitFailure 1" $ do
+            result <- try (printAppErrorAndExit (GitError "boom")) :: IO (Either ExitCode ())
+            case result of
+                Left code -> code `shouldBe` ExitFailure 1
+                Right _   -> expectationFailure "expected exitWith to throw ExitCode exception, but action returned normally"
+
+        -- | ERROR_HANDLING-SC-005: printAppErrorAndExit writes expected stderr line for GitError.
+        -- RED: stub prints nothing to stderr, so captured output is empty — not the GitError message.
+        it "ERROR_HANDLING-SC-005: printAppErrorAndExit writes expected stderr line for GitError" $ do
+            captured <- captureStderr (printAppErrorAndExit (GitError "repository not found") `catch` \(_ :: ExitCode) -> pure ())
+            let msg = appErrorToStderr (GitError "repository not found")
+            T.isInfixOf "repository not found" (T.pack captured) `shouldBe` True
+            T.isInfixOf msg (T.pack captured) `shouldBe` True
+
+{- | Capture everything written to 'stderr' during the execution of @action@.
+
+Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
+to a fresh temporary file for the duration of @action@.  Restores stderr
+even if @action@ throws an exception (via 'bracket').
+
+Returns the captured output as a 'String'.
+
+ERROR_HANDLING-SC-005 helper.
+-}
+captureStderr :: IO () -> IO String
+captureStderr action = do
+    tmpDir <- getTemporaryDirectory
+    bracket
+        (openTempFile tmpDir "cabal-graph-test-stderr.tmp")
+        (\(path, h) -> hClose h >> removeFile path `catch` \(_ :: SomeException) -> pure ())
+        $ \(path, tmpH) -> do
+            -- Save original stderr.
+            origStderr <- hDuplicate stderr
+            -- Redirect stderr to temp file.
+            hDuplicateTo tmpH stderr
+            hSetBuffering stderr LineBuffering
+            -- Run action; restore stderr even on exceptions.
+            void action `catch` \(_ :: SomeException) -> pure ()
+            hFlush stderr
+            -- Restore original stderr.
+            hDuplicateTo origStderr stderr
+            hClose origStderr
+            hClose tmpH
+            -- Read captured output.
+            SysIO.readFile path
 
 {- | Generate a random DAG fixture: a DepGraph plus the list of package names
 it contains.  Builds a DAG by only allowing edges from pkg_i to pkg_j where
