@@ -11,6 +11,7 @@ All renderers are pure, deterministic, and return 'Data.Text.Text'.
 module CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
     renderWhyDependsHtml,
+    renderWhyDependsDeltaHtml,
     renderDepthHtml,
     renderHubScoreHtml,
     renderGraphBuildHtml,
@@ -30,6 +31,7 @@ import CabalDepGraph.Score.Types (
     unRippleScore,
  )
 import CabalDepGraph.Types (
+    Delta (..),
     unModuleCount,
     unPackageName,
  )
@@ -342,3 +344,15 @@ renderRippleReportHtml result =
             <> "</dl>\n"
             <> "<h2>Package Rankings</h2>\n"
             <> accessibleTable "Ripple report package rankings" headers tableRows
+
+------------------------------------------------------------------------
+-- Why-depends delta HTML renderer (stub)
+------------------------------------------------------------------------
+
+{- | Render a delta 'WhyDependsResult' (base vs head) as self-contained HTML
+markup, annotating each path as NEW, REMOVED, or UNCHANGED.
+
+WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
+-}
+renderWhyDependsDeltaHtml :: Delta WhyDependsResult -> Text
+renderWhyDependsDeltaHtml _delta = ""

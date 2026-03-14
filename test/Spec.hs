@@ -17,6 +17,7 @@ import CabalDepGraph.Output.Html (
     renderGraphBuildHtml,
     renderHubScoreHtml,
     renderRippleReportHtml,
+    renderWhyDependsDeltaHtml,
     renderWhyDependsHtml,
  )
 import CabalDepGraph.Output.Json (
@@ -34,6 +35,7 @@ import CabalDepGraph.Output.Terminal (
     renderDepthTerminal,
     renderHubScoreTerminal,
     renderRippleReportTerminal,
+    renderWhyDependsDeltaTerminal,
     renderWhyDependsTerminal,
     resolveColorMode,
  )
@@ -5840,6 +5842,48 @@ spec = describe "CabalDepGraph scaffold" $ do
               baseReport = mkReport 300 120 80
               headReport = mkReport 310 125 89    -- core-types: 300 -> 310, increase = exactly 10
           checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
+
+    -- -----------------------------------------------------------------------
+    -- WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: renderer wiring – tree collapse
+    -- WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005: renderer wiring – delta markers
+    -- -----------------------------------------------------------------------
+    describe "WHY_DEPENDS renderer wiring gaps" $ do
+        let mkPN = mkPackageName
+            -- Paths that share the prefix app->api: app->api->middleware->core
+            -- and app->api->auth->core (SC-004 fixture)
+            pathMAC = [mkPN "app", mkPN "api", mkPN "middleware", mkPN "core"]
+            pathAAC = [mkPN "app", mkPN "api", mkPN "auth",       mkPN "core"]
+
+            -- Delta fixture: base has one path, head adds a second (NEW)
+            baseResult =
+                mkWhyDependsResult (mkPN "app") (mkPN "core") [pathMAC] False 0
+            headResult =
+                mkWhyDependsResult (mkPN "app") (mkPN "core") [pathMAC, pathAAC] False 0
+            deltaFixture = Delta baseResult headResult
+
+        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- Terminal output for two paths sharing prefix app->api MUST NOT repeat
+        -- the full flat path twice. A collapsed tree renders app->api only once.
+        -- Stub returns "" – "" does not satisfy the predicate → RED.
+        it "WHY_DEPENDS-FR-002/SC-004: renderWhyDependsDeltaTerminal collapses shared prefix (app->api appears once)" $
+            let result = renderWhyDependsDeltaTerminal NoColor deltaFixture
+             in T.count "app -> api" result `shouldBe` 1
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- Terminal delta output MUST include a NEW marker for the path that
+        -- appears in head but not base.
+        -- Stub returns "" – does not contain "NEW" → RED.
+        it "WHY_DEPENDS-FR-003/SC-005: renderWhyDependsDeltaTerminal includes NEW marker for added path" $
+            let result = renderWhyDependsDeltaTerminal NoColor deltaFixture
+             in result `shouldSatisfy` T.isInfixOf "NEW"
+
+        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- HTML delta output MUST include a NEW marker for the path that appears
+        -- in head but not base.
+        -- Stub returns "" – does not contain "NEW" → RED.
+        it "WHY_DEPENDS-FR-003/SC-005: renderWhyDependsDeltaHtml includes NEW marker for added path" $
+            let result = renderWhyDependsDeltaHtml deltaFixture
+             in result `shouldSatisfy` T.isInfixOf "NEW"
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 

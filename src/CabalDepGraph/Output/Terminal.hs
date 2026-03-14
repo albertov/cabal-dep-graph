@@ -15,6 +15,7 @@ module CabalDepGraph.Output.Terminal (
     resolveColorMode,
     renderBlastRadiusTerminal,
     renderWhyDependsTerminal,
+    renderWhyDependsDeltaTerminal,
     renderDepthTerminal,
     renderHubScoreTerminal,
     renderRippleReportTerminal,
@@ -31,7 +32,7 @@ import CabalDepGraph.Score.Types (
     WhyDependsResult (..),
     unRippleScore,
  )
-import CabalDepGraph.Types (unModuleCount, unPackageName)
+import CabalDepGraph.Types (Delta (..), unModuleCount, unPackageName)
 import Data.List (sort)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -498,3 +499,15 @@ rippleReportColor result =
             <> "\n"
             <> rowLines
             <> bottomBorder
+
+------------------------------------------------------------------------
+-- Why-depends delta renderer (stub)
+------------------------------------------------------------------------
+
+{- | Render a delta 'WhyDependsResult' (base vs head) as plain or ANSI-coloured
+terminal output, annotating each path as NEW, REMOVED, or UNCHANGED.
+
+WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005
+-}
+renderWhyDependsDeltaTerminal :: ColorMode -> Delta WhyDependsResult -> Text
+renderWhyDependsDeltaTerminal _colorMode _delta = ""
