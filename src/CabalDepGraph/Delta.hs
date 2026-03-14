@@ -7,9 +7,12 @@ module CabalDepGraph.Delta (
     metricDeltaFor,
 ) where
 
-import CabalDepGraph.Graph (DepGraph)
+import CabalDepGraph.Graph (DepGraph, unDepGraph)
 import CabalDepGraph.Types (AppError, Delta (..), DeltaAnnotation (..), PackageName)
 import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 
 {- | A directed edge between two packages: @(dependent, dependency)@.
 
@@ -19,6 +22,16 @@ the internal graph.
 DELTA_MODE-SC-007 / DELTA_MODE-SC-008
 -}
 type Edge = (PackageName, PackageName)
+
+-- | Extract the complete set of directed edges from a 'DepGraph'.
+graphEdges :: DepGraph -> Set Edge
+graphEdges g =
+    Map.foldlWithKey'
+        ( \acc pkg deps ->
+            Set.foldl' (\s dep -> Set.insert (pkg, dep) s) acc deps
+        )
+        Set.empty
+        (unDepGraph g)
 
 {- | Compute delta annotations for all edges that appear in either graph.
 
@@ -31,7 +44,15 @@ Only internal edges (those tracked in the adjacency map) are considered.
 DELTA_MODE-SC-007 / DELTA_MODE-SC-008
 -}
 edgeAnnotations :: DepGraph -> DepGraph -> Map Edge DeltaAnnotation
-edgeAnnotations = error "edgeAnnotations: not implemented"
+edgeAnnotations base hd =
+    let baseEdges = graphEdges base
+        headEdges = graphEdges hd
+        allEdges = Set.union baseEdges headEdges
+        annotate e
+            | Set.member e baseEdges && Set.member e headEdges = Unchanged
+            | Set.member e headEdges = New
+            | otherwise = Removed
+     in Set.foldl' (\m e -> Map.insert e (annotate e) m) Map.empty allEdges
 
 {- | Compute a metric delta for a single package between two graph revisions.
 
@@ -56,4 +77,8 @@ metricDeltaFor ::
     DepGraph ->
     DepGraph ->
     Either AppError (Delta Int, Int, DeltaAnnotation)
-metricDeltaFor = error "metricDeltaFor: not implemented"
+metricDeltaFor pkg metric base hd = do
+    baseVal <- metric base pkg
+    headVal <- metric hd pkg
+    let ann = if baseVal == headVal then Unchanged else Changed
+    Right (Delta{deltaBase = baseVal, deltaHead = headVal}, headVal - baseVal, ann)
