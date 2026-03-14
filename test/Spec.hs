@@ -829,6 +829,89 @@ spec = describe "CabalDepGraph scaffold" $ do
             length calls `shouldBe` 1
             head calls `shouldBe` ["log", "aaaa..bbbb", "--pretty=format:%H %aI", "--", "*.cabal"]
 
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.12.5: adversarial-gap refinements (SC-002, SC-004/005, FR-001)
+        -- -----------------------------------------------------------------------
+
+        -- \| GRAPH_CONSTRUCTION-SC-002: listFiles with an explicit non-HEAD revision
+        -- must call the runner exactly once with the revision token as the last arg.
+        -- RED: stub ignores runner → 0 calls recorded → length assertion fails.
+        it "GRAPH_CONSTRUCTION-SC-002: listFiles with explicit rev calls runner with [\"ls-tree\",\"-r\",\"--name-only\",\"abc123\"]" $ do
+            callsRef <- newIORef ([] :: [[T.Text]])
+            let spyRunner args = do
+                    modifyIORef' callsRef (args :)
+                    pure ""
+            let ops = mkGitOpsWithRunner spyRunner
+            let rev = mkRev "abc123"
+            _ <- listFiles ops rev
+            calls <- readIORef callsRef
+            -- Exactly one call
+            length calls `shouldBe` 1
+            -- Exact arg vector — stub never calls runner so calls == []
+            head calls `shouldBe` ["ls-tree", "-r", "--name-only", "abc123"]
+
+        -- \| GRAPH_CONSTRUCTION-SC-004: readFile at HEAD must call runner with
+        -- [\"show\",\"HEAD:pkg/core.cabal\"] exactly.
+        -- \| GRAPH_CONSTRUCTION-SC-005: readFile at explicit rev must call runner with
+        -- [\"abc123:pkg/core.cabal\"] exactly.
+        -- Shape matrix: both HEAD and non-HEAD revisions are tested in one block.
+        -- RED: stub ignores runner → 0 calls each → length assertions fail.
+        describe "GRAPH_CONSTRUCTION-SC-004/SC-005 readFile invocation-shape matrix" $ do
+            it "SC-004: HEAD revision produces [\"show\",\"HEAD:pkg/core.cabal\"]" $ do
+                callsRef <- newIORef ([] :: [[T.Text]])
+                let spyRunner args = do
+                        modifyIORef' callsRef (args :)
+                        pure ""
+                let ops = mkGitOpsWithRunner spyRunner
+                _ <- Git.readFile ops (mkRev "HEAD") "pkg/core.cabal"
+                calls <- readIORef callsRef
+                length calls `shouldBe` 1
+                head calls `shouldBe` ["show", "HEAD:pkg/core.cabal"]
+
+            it "SC-005: explicit rev produces [\"show\",\"abc123:pkg/core.cabal\"]" $ do
+                callsRef <- newIORef ([] :: [[T.Text]])
+                let spyRunner args = do
+                        modifyIORef' callsRef (args :)
+                        pure ""
+                let ops = mkGitOpsWithRunner spyRunner
+                _ <- Git.readFile ops (mkRev "abc123") "pkg/core.cabal"
+                calls <- readIORef callsRef
+                length calls `shouldBe` 1
+                head calls `shouldBe` ["show", "abc123:pkg/core.cabal"]
+
+        -- \| GRAPH_CONSTRUCTION-FR-001: listFiles result must contain ONLY .cabal paths;
+        -- non-.cabal paths returned by the runner must be filtered out.
+        -- Simultaneously asserts exact git arg vector and single invocation.
+        -- RED: stub ignores runner → returns [] regardless of runner output →
+        --      the .cabal-only result assertion (Set.fromList [] vs expected set) fails.
+        it "GRAPH_CONSTRUCTION-FR-001: listFiles filters mixed output to .cabal only and calls runner once with correct args" $ do
+            callsRef <- newIORef ([] :: [[T.Text]])
+            -- Runner returns a mix of .cabal, .hs, and other files
+            let mixedOutput =
+                    T.unlines
+                        [ "pkg/core/core.cabal"
+                        , "pkg/core/Main.hs"
+                        , "pkg/util/util.cabal"
+                        , "README.md"
+                        , "pkg/util/Lib.hs"
+                        , "cabal.project"
+                        ]
+            let spyRunner args = do
+                    modifyIORef' callsRef (args :)
+                    pure mixedOutput
+            let ops = mkGitOpsWithRunner spyRunner
+            let rev = mkRev "abc123"
+            result <- listFiles ops rev
+            calls <- readIORef callsRef
+            -- Invocation shape: exactly one call with correct args
+            length calls `shouldBe` 1
+            head calls `shouldBe` ["ls-tree", "-r", "--name-only", "abc123"]
+            -- Filtering: only .cabal entries in result (stub returns [] so this fails)
+            let resultSet = Set.fromList result
+            resultSet
+                `shouldBe` Set.fromList
+                    ["pkg/core/core.cabal", "pkg/util/util.cabal"]
+
     -- \| cabal-graph-9mb.12.1: map-backed mock GitOps (RED refined — final)
     describe "CabalDepGraph.Git.Mock" $ do
         let rev1 = mkRev "rev1"
