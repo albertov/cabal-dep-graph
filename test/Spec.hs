@@ -43,6 +43,7 @@ import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Query.DepWeight (closureFrom, depWeight)
 import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
+import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
@@ -4400,6 +4401,68 @@ spec = describe "CabalDepGraph scaffold" $ do
                             counts `shouldBe` [8, 6]
                             -- length must equal blastRadiusCount.
                             length contribs `shouldBe` rsBlastRadiusCount result
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.RippleReport RED tests
+    -- -----------------------------------------------------------------------
+    -- | RIPPLE_REPORT-FR-001 / RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-002 / RIPPLE_REPORT-SC-003
+    describe "CabalDepGraph.Query.RippleReport" $ do
+        let mkPIrr name mc deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount mc)
+
+            -- Fixture topology:
+            -- core-types(20) <- api-server(5), worker(8)
+            -- integration-tests(3) depends on api-server and worker
+            -- util(2) isolated
+            piCore = mkPIrr "core-types" 20 []
+            piApi = mkPIrr "api-server" 5 ["core-types"]
+            piWorker = mkPIrr "worker" 8 ["core-types"]
+            piIntegration = mkPIrr "integration-tests" 3 ["api-server", "worker"]
+            piUtil = mkPIrr "util" 2 []
+
+            rrPkgs = [piCore, piApi, piWorker, piIntegration, piUtil]
+
+        it "RIPPLE_REPORT-FR-001/SC-001: rows sorted by ripple-score desc with all columns populated" $
+            case buildGraph rrPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let result = rippleReport g
+                        rows = rrRows result
+                        names = map (unPackageName . rrName) rows
+                    -- Expected ripple scores:
+                    -- core-types=16, api-server=3, worker=3, integration-tests=0, util=0
+                    -- Tie-breaks by name asc at same score.
+                    names `shouldBe` ["core-types", "api-server", "worker", "integration-tests", "util"]
+
+                    -- FR-001: all columns populated for representative rows
+                    case rows of
+                        [] -> expectationFailure "expected non-empty rows"
+                        (r0 : _) -> do
+                            rrName r0 `shouldBe` mkPackageName "core-types"
+                            unRippleScore (rrRippleScore r0) `shouldBe` 16
+                            rrBlastRadius r0 `shouldBe` 3
+                            unModuleCount (rrModules r0) `shouldBe` 20
+                            rrFanIn r0 `shouldBe` 2
+                            rrFanOut r0 `shouldBe` 0
+
+        it "RIPPLE_REPORT-FR-002/SC-003: summary includes totalPackages,totalEdges,depth,totalRipple" $
+            case buildGraph rrPkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    let result = rippleReport g
+                        summary = rrSummary result
+                    -- 5 packages, 4 edges:
+                    -- api->core, worker->core, integration->api, integration->worker
+                    rsTotalPackages summary `shouldBe` 5
+                    rsTotalEdges summary `shouldBe` 4
+                    -- Longest chain length in edges is 2: integration -> api -> core (or worker path)
+                    rsGraphDepth summary `shouldBe` 2
+                    -- Aggregate ripple sum: 16 + 3 + 3 + 0 + 0 = 22
+                    unRippleScore (rsTotalRipple summary) `shouldBe` 22
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Delta RED tests

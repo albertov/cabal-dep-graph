@@ -37,6 +37,7 @@ library
     CabalDepGraph.Query.Depth
     CabalDepGraph.Query.DepWeight
     CabalDepGraph.Query.HubScore
+    CabalDepGraph.Query.RippleReport
     CabalDepGraph.Query.RippleScore
     CabalDepGraph.Query.WhyDepends
     CabalDepGraph.Score.Types
