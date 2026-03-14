@@ -39,6 +39,7 @@ import CabalDepGraph.Output.Html (
     renderHubScoreHtml,
     renderRippleReportHtml,
     renderRippleScoreHtml,
+    renderWhyDependsDeltaHtml,
     renderWhyDependsHtml,
  )
 import CabalDepGraph.Output.Json (
@@ -48,6 +49,7 @@ import CabalDepGraph.Output.Json (
     renderHubScoreResult,
     renderRippleReportResult,
     renderRippleScoreResult,
+    renderWhyDependsDeltaResult,
     renderWhyDependsResult,
  )
 import CabalDepGraph.Output.Terminal (
@@ -57,6 +59,7 @@ import CabalDepGraph.Output.Terminal (
     renderHubScoreTerminal,
     renderRippleReportTerminal,
     renderRippleScoreTerminal,
+    renderWhyDependsDeltaTerminal,
     renderWhyDependsTerminal,
  )
 import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
@@ -68,36 +71,43 @@ import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
+    BlastRadiusResult (..),
     DepWeightResult (..),
     DepthResult (..),
     HubScoreResult,
     ReportSummary (..),
     RippleReportResult (..),
+    WhyDependsResult (..),
     mkRippleReportResult,
     mkRippleScore,
+    mkWhyDependsResult,
  )
 import CabalDepGraph.Types (
     AppError (..),
     Delta (..),
+    DeltaAnnotation (..),
     EvolutionPoint (..),
     LintConfig (..),
     PackageInfo,
+    PackageName,
     ParseError,
     Rev,
     unCommitSHA,
     unModuleCount,
+    unPackageName,
  )
 import Control.Exception (SomeException, evaluate, try)
-import Data.Aeson (Value, encode, toJSON)
+import Data.Aeson (Value, encode, object, toJSON, (.=))
 import Data.Either (partitionEithers)
 import Data.List (isSuffixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TLE
-import qualified System.IO
 import System.Exit (ExitCode (..))
+import qualified System.IO
 import Prelude hiding (readFile)
 
 ------------------------------------------------------------------------
@@ -228,29 +238,243 @@ runOnGraph opts graph =
             pure (RunResult "" ExitSuccess)
 
 ------------------------------------------------------------------------
--- Delta dispatch (stub)
+-- Delta dispatch
 ------------------------------------------------------------------------
 
 {- | Dispatch a parsed 'CliOptions' against a base/head 'DepGraph' pair.
 
-When @--delta@ is active, the head graph is queried and results are
-annotated according to changes between base and head:
+When @--delta@ is active, the base and head graphs are both queried and
+results are annotated according to changes between them:
 
-  * 'WHY_DEPENDS-SC-005': why-depends output includes @NEW@ marker for
-    paths that exist only in the head.
+  * 'WHY_DEPENDS-SC-005': why-depends output uses the delta renderers,
+    annotating each path as NEW, REMOVED, or UNCHANGED.
   * 'DELTA_MODE-FR-005' / 'DELTA_MODE-SC-007': blast-radius output includes
-    @CHANGED@ marker when the set of affected packages differs.
-  * 'DELTA_MODE-FR-005' / 'DELTA_MODE-SC-008': dep-weight output includes
-    @REMOVED@ marker when a package is absent in the head but present in
-    the base.
-
-STUB: delegates to 'runOnGraph' on the head graph; delta annotation
-rendering is not yet implemented.
+    a @"status"@ field: @"CHANGED"@ when count differs, @"UNCHANGED"@ otherwise.
+  * 'DELTA_MODE-FR-005' / 'DELTA_MODE-SC-008': dep-weight output includes a
+    @"status"@ field: @"REMOVED"@ when any dependency from the base breakdown
+    is absent in the head; @"CHANGED"@ when the total weight differs; else
+    @"UNCHANGED"@.
 
 cabal-graph-9mb.5.3
 -}
 runOnGraphDelta :: CliOptions -> DepGraph -> DepGraph -> Either AppError RunResult
-runOnGraphDelta opts _base = runOnGraph opts
+runOnGraphDelta opts baseGraph headGraph =
+    case cliCommand opts of
+        CmdWhyDepends src tgt -> do
+            headResult <- whyDepends headGraph src tgt
+            -- WHY_DEPENDS-SC-005: base graph may not contain src or tgt
+            -- when they are new packages — treat as empty (all head paths are NEW).
+            let baseResult = case whyDepends baseGraph src tgt of
+                    Right r -> r
+                    Left _ -> emptyWhyDependsResult src tgt
+                delta = Delta baseResult headResult
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderWhyDependsDeltaTerminal cm delta)
+                            (aesonToText (renderWhyDependsDeltaResult delta))
+                            (renderWhyDependsDeltaHtml delta)
+            pure (RunResult txt ExitSuccess)
+        CmdBlastRadius pkg -> do
+            baseResult <- blastRadius baseGraph pkg
+            headResult <- blastRadius headGraph pkg
+            let status = blastRadiusDeltaAnnotation baseResult headResult
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderBlastRadiusDeltaTerminal baseResult headResult status)
+                            (aesonToText (renderBlastRadiusDeltaJson headResult status))
+                            (renderBlastRadiusDeltaHtml headResult status)
+            pure (RunResult txt ExitSuccess)
+        CmdDepWeight pkg -> do
+            baseResult <- depWeight baseGraph pkg
+            headResult <- depWeight headGraph pkg
+            let status = depWeightDeltaAnnotation baseResult headResult
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderDepWeightDeltaTerminal baseResult headResult status)
+                            (aesonToText (renderDepWeightDeltaJson headResult status))
+                            (renderDepWeightDeltaHtml headResult status)
+                exitCode = depWeightLintExitCode (cliLint opts) headResult
+            pure (RunResult txt exitCode)
+        CmdDepth Nothing -> do
+            let baseResult = graphDepth baseGraph
+                headResult = graphDepth headGraph
+                status = if drDepth headResult /= drDepth baseResult then Changed else Unchanged
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderDepthTerminal cm headResult <> "\n-- delta: " <> annotationMarker status)
+                            (aesonToText (renderDepthDeltaJson headResult status))
+                            (renderDepthHtml headResult)
+                exitCode = depthLintExitCode (cliLint opts) headResult
+            pure (RunResult txt exitCode)
+        CmdDepth (Just pkg) -> do
+            baseResult <- packageDepth baseGraph pkg
+            headResult <- packageDepth headGraph pkg
+            let status = if drDepth headResult /= drDepth baseResult then Changed else Unchanged
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderDepthTerminal cm headResult <> "\n-- delta: " <> annotationMarker status)
+                            (aesonToText (renderDepthDeltaJson headResult status))
+                            (renderDepthHtml headResult)
+                exitCode = depthLintExitCode (cliLint opts) headResult
+            pure (RunResult txt exitCode)
+        CmdHubScore Nothing -> do
+            let headResults = hubScores headGraph
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (T.unlines (map (renderHubScoreTerminal cm) headResults))
+                            (aesonToText (renderHubScoreListResult headResults))
+                            (T.unlines (map renderHubScoreHtml headResults))
+            pure (RunResult txt ExitSuccess)
+        CmdHubScore (Just pkg) -> do
+            headResult <- hubScore headGraph pkg
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderHubScoreTerminal cm headResult)
+                            (aesonToText (renderHubScoreResult headResult))
+                            (renderHubScoreHtml headResult)
+            pure (RunResult txt ExitSuccess)
+        CmdRippleScore pkg -> do
+            headResult <- rippleScore headGraph pkg
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderRippleScoreTerminal cm headResult)
+                            (aesonToText (renderRippleScoreResult headResult))
+                            (renderRippleScoreHtml headResult)
+                exitCode = lintExitCode (cliLint opts) headGraph
+            pure (RunResult txt exitCode)
+        CmdRippleReport -> do
+            let headReport = rippleReport headGraph
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderRippleReportTerminal cm headReport)
+                            (aesonToText (renderRippleReportResult headReport))
+                            (renderRippleReportHtml headReport)
+                exitCode = rippleReportLintExitCode (cliLint opts) (cliDelta opts) headGraph headReport
+            pure (RunResult txt exitCode)
+        CmdHelp ->
+            pure (RunResult "" ExitSuccess)
+
+------------------------------------------------------------------------
+-- Delta annotation helpers
+------------------------------------------------------------------------
+
+-- | Map a 'DeltaAnnotation' to its marker text string.
+annotationMarker :: DeltaAnnotation -> Text
+annotationMarker New = "NEW"
+annotationMarker Removed = "REMOVED"
+annotationMarker Changed = "CHANGED"
+annotationMarker Unchanged = "UNCHANGED"
+
+{- | Construct an empty 'WhyDependsResult' with no paths for use when the
+base graph does not contain the queried packages.
+
+WHY_DEPENDS-SC-005: when the base has no knowledge of src or tgt, all
+paths in the head are annotated NEW.
+-}
+emptyWhyDependsResult :: PackageName -> PackageName -> WhyDependsResult
+emptyWhyDependsResult src tgt = mkWhyDependsResult src tgt [] False 0
+
+-- | Determine blast-radius delta annotation: CHANGED when count differs.
+blastRadiusDeltaAnnotation :: BlastRadiusResult -> BlastRadiusResult -> DeltaAnnotation
+blastRadiusDeltaAnnotation base hd =
+    if brCount hd /= brCount base then Changed else Unchanged
+
+{- | Determine dep-weight delta annotation.
+
+REMOVED when any dependency from the base breakdown is absent in the head.
+CHANGED when the total weight differs (but no packages removed from base).
+UNCHANGED otherwise.
+
+DELTA_MODE-FR-005 / DELTA_MODE-SC-008
+-}
+depWeightDeltaAnnotation :: DepWeightResult -> DepWeightResult -> DeltaAnnotation
+depWeightDeltaAnnotation base hd =
+    let baseNames = Map.fromList [(unPackageName p, ()) | (p, _) <- dwBreakdown base]
+        headNames = Map.fromList [(unPackageName p, ()) | (p, _) <- dwBreakdown hd]
+        hasRemoved = any (\k -> not (Map.member k headNames)) (Map.keys baseNames)
+     in if hasRemoved
+            then Removed
+            else
+                if unModuleCount (dwTotalWeight hd) /= unModuleCount (dwTotalWeight base)
+                    then Changed
+                    else Unchanged
+
+-- | Render blast-radius delta as JSON, including a "status" marker.
+renderBlastRadiusDeltaJson :: BlastRadiusResult -> DeltaAnnotation -> Value
+renderBlastRadiusDeltaJson r ann =
+    object
+        [ "package" .= unPackageName (brPackage r)
+        , "count" .= brCount r
+        , "packages" .= map unPackageName (blastPackageList r)
+        , "status" .= annotationMarker ann
+        ]
+  where
+    blastPackageList :: BlastRadiusResult -> [PackageName]
+    blastPackageList res = foldr (:) [] (brPackages res)
+
+-- | Render dep-weight delta as JSON, including a "status" marker.
+renderDepWeightDeltaJson :: DepWeightResult -> DeltaAnnotation -> Value
+renderDepWeightDeltaJson r ann =
+    object
+        [ "package" .= unPackageName (dwPackage r)
+        , "totalWeight" .= unModuleCount (dwTotalWeight r)
+        , "dependencyCount" .= dwDependencyCount r
+        , "status" .= annotationMarker ann
+        , "breakdown"
+            .= map
+                ( \(pkg, mc) ->
+                    object
+                        [ "package" .= unPackageName pkg
+                        , "modules" .= unModuleCount mc
+                        ]
+                )
+                (dwBreakdown r)
+        ]
+
+-- | Render depth delta as JSON, including a "status" marker.
+renderDepthDeltaJson :: DepthResult -> DeltaAnnotation -> Value
+renderDepthDeltaJson r ann =
+    object
+        [ "depth" .= drDepth r
+        , "criticalPath" .= map unPackageName (drCriticalPath r)
+        , "status" .= annotationMarker ann
+        ]
+
+-- | Render blast-radius delta for terminal output.
+renderBlastRadiusDeltaTerminal :: BlastRadiusResult -> BlastRadiusResult -> DeltaAnnotation -> Text
+renderBlastRadiusDeltaTerminal _base hd ann =
+    renderBlastRadiusTerminal NoColor hd <> "\n-- delta: " <> annotationMarker ann
+
+-- | Render blast-radius delta for HTML output.
+renderBlastRadiusDeltaHtml :: BlastRadiusResult -> DeltaAnnotation -> Text
+renderBlastRadiusDeltaHtml hd ann =
+    renderBlastRadiusHtml hd <> "<!-- delta: " <> annotationMarker ann <> " -->"
+
+-- | Render dep-weight delta for terminal output.
+renderDepWeightDeltaTerminal :: DepWeightResult -> DepWeightResult -> DeltaAnnotation -> Text
+renderDepWeightDeltaTerminal _base hd ann =
+    renderDepWeightTerminal NoColor hd <> "\n-- delta: " <> annotationMarker ann
+
+-- | Render dep-weight delta for HTML output.
+renderDepWeightDeltaHtml :: DepWeightResult -> DeltaAnnotation -> Text
+renderDepWeightDeltaHtml hd ann =
+    renderDepWeightHtml hd <> "<!-- delta: " <> annotationMarker ann <> " -->"
 
 ------------------------------------------------------------------------
 -- Lint helpers
@@ -411,11 +635,12 @@ runEvolutionCommand ops opts =
                         Left err -> Left err
                         Right pts -> Right (renderEvolutionSeries pts)
 
--- | Run the metric for a single revision, catching any exceptions and
--- returning a safe empty text value rather than propagating a crash.
--- Errors from 'runOnGraph' (e.g. unknown package on empty graph) are
--- treated as empty metric output so that the series output still
--- contains the commit SHA.
+{- | Run the metric for a single revision, catching any exceptions and
+returning a safe empty text value rather than propagating a crash.
+Errors from 'runOnGraph' (e.g. unknown package on empty graph) are
+treated as empty metric output so that the series output still
+contains the commit SHA.
+-}
 safeRunMetric ::
     GitOps IO ->
     CliOptions ->
@@ -431,16 +656,18 @@ safeRunMetric ops opts rev = do
                 Left (_ :: SomeException) -> Right ""
                 Right txt -> Right txt
 
--- | Run 'runOnGraph' and force the result text to normal form so that
--- any rendering exceptions are caught by the surrounding 'try'.
+{- | Run 'runOnGraph' and force the result text to normal form so that
+any rendering exceptions are caught by the surrounding 'try'.
+-}
 forceMetric :: CliOptions -> DepGraph -> IO Text
 forceMetric opts graph =
     case runOnGraph opts graph of
         Left _ -> pure ""
         Right rr -> evaluate (T.length (rrOutput rr)) >> pure (rrOutput rr)
 
--- | Render an evolution series as newline-separated lines containing
--- the commit SHA and metric value for each point.
+{- | Render an evolution series as newline-separated lines containing
+the commit SHA and metric value for each point.
+-}
 renderEvolutionSeries :: [EvolutionPoint Text] -> Text
 renderEvolutionSeries = T.unlines . map renderPoint
   where
