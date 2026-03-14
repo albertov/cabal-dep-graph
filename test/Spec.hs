@@ -51,7 +51,7 @@ import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths, whyDepends)
-import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph)
+import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph, runOnGraphDelta)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -6472,6 +6472,170 @@ spec = describe "CabalDepGraph scaffold" $ do
                     expectationFailure $ "expected Right but got Left: " <> show err
                 Right rr ->
                     rrExitCode rr `shouldBe` ExitFailure 1
+
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.5.3: runOnGraphDelta cross-command delta integration
+        -- -----------------------------------------------------------------------
+
+        -- | WHY_DEPENDS-SC-005: delta why-depends output includes NEW marker
+        -- for a path that exists only in the head graph.
+        -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
+        -- no delta annotation. JSON output will not contain "NEW" → test FAILS.
+        it "WHY_DEPENDS-SC-005 / cabal-graph-9mb.5.3: runOnGraphDelta why-depends JSON includes NEW marker for head-only path" $ do
+            -- | WHY_DEPENDS-SC-005: "when --delta active, each path annotated NEW/REMOVED/UNCHANGED" | spec
+            -- Base graph: app -> core (no logging dep).
+            -- Head graph: app -> core AND app -> logging (new edge in head).
+            let pkgCore =
+                    mkPackageInfo
+                        (mkPackageName "core")
+                        "core.cabal"
+                        Set.empty
+                        (mkModuleCount 2)
+                pkgLogging =
+                    mkPackageInfo
+                        (mkPackageName "logging")
+                        "logging.cabal"
+                        Set.empty
+                        (mkModuleCount 1)
+                pkgAppBase =
+                    mkPackageInfo
+                        (mkPackageName "app")
+                        "app.cabal"
+                        (Set.fromList [mkPackageName "core"])
+                        (mkModuleCount 0)
+                pkgAppHead =
+                    mkPackageInfo
+                        (mkPackageName "app")
+                        "app.cabal"
+                        (Set.fromList [mkPackageName "core", mkPackageName "logging"])
+                        (mkModuleCount 0)
+                opts =
+                    CliOptions
+                        { cliCommand = CmdWhyDepends (mkPackageName "app") (mkPackageName "logging")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgCore, pkgAppBase], buildGraph [pkgCore, pkgLogging, pkgAppHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta opts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- WHY_DEPENDS-SC-005: JSON output MUST contain "NEW" annotation
+                            -- for the app -> logging path (head-only). Stub produces
+                            -- non-delta JSON (no "NEW" key) → this assertion FAILS on stub.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+
+        -- | DELTA_MODE-FR-005 / SC-007 + SC-008: blast-radius delta output
+        -- includes CHANGED marker when blast-radius value differs between
+        -- base and head graphs.
+        -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
+        -- plain blast-radius output with no CHANGED marker → test FAILS.
+        it "DELTA_MODE-FR-005 / SC-007+SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta blast-radius JSON includes CHANGED marker when count differs" $ do
+            -- | DELTA_MODE-FR-005: "blast-radius SHALL annotate CHANGED when count changes" | spec
+            -- | DELTA_MODE-SC-007: head-only package means blast radius grew | spec
+            -- | DELTA_MODE-SC-008: semantics for per-package metric change annotation | spec
+            -- Base: root <- (only dep-a depends on root). Blast radius of root = 1.
+            -- Head: root <- dep-a, root <- dep-b (dep-b added). Blast radius of root = 2.
+            let pkgRoot =
+                    mkPackageInfo
+                        (mkPackageName "root")
+                        "root.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgDepA =
+                    mkPackageInfo
+                        (mkPackageName "dep-a")
+                        "dep-a.cabal"
+                        (Set.fromList [mkPackageName "root"])
+                        (mkModuleCount 1)
+                pkgDepB =
+                    mkPackageInfo
+                        (mkPackageName "dep-b")
+                        "dep-b.cabal"
+                        (Set.fromList [mkPackageName "root"])
+                        (mkModuleCount 1)
+                opts =
+                    CliOptions
+                        { cliCommand = CmdBlastRadius (mkPackageName "root")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgRoot, pkgDepA], buildGraph [pkgRoot, pkgDepA, pkgDepB]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta opts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-007+SC-008: JSON output MUST contain "CHANGED"
+                            -- annotation because blast radius grew (1 → 2). Stub produces
+                            -- plain blast-radius JSON (no "CHANGED" key) → FAILS on stub.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
+
+        -- | DELTA_MODE-FR-005 / SC-008: dep-weight delta output includes
+        -- REMOVED marker when a package is absent in head but present in base.
+        -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
+        -- no REMOVED marker → test FAILS.
+        it "DELTA_MODE-FR-005 / SC-008 / cabal-graph-9mb.5.3: runOnGraphDelta dep-weight JSON includes REMOVED marker for base-only package" $ do
+            -- | DELTA_MODE-FR-005: "dep-weight SHALL annotate REMOVED for packages absent in head" | spec
+            -- | DELTA_MODE-SC-008: "a package absent in head but present in base = Removed" | spec
+            -- Base: consumer -> lib-a, consumer -> lib-b (both deps present).
+            -- Head: consumer -> lib-a only (lib-b removed from graph).
+            -- dep-weight of consumer: base sees lib-a+lib-b, head sees only lib-a.
+            -- Delta output must mark lib-b as REMOVED.
+            let pkgLibA =
+                    mkPackageInfo
+                        (mkPackageName "lib-a")
+                        "lib-a.cabal"
+                        Set.empty
+                        (mkModuleCount 10)
+                pkgLibB =
+                    mkPackageInfo
+                        (mkPackageName "lib-b")
+                        "lib-b.cabal"
+                        Set.empty
+                        (mkModuleCount 8)
+                pkgConsumerBase =
+                    mkPackageInfo
+                        (mkPackageName "consumer")
+                        "consumer.cabal"
+                        (Set.fromList [mkPackageName "lib-a", mkPackageName "lib-b"])
+                        (mkModuleCount 2)
+                pkgConsumerHead =
+                    mkPackageInfo
+                        (mkPackageName "consumer")
+                        "consumer.cabal"
+                        (Set.fromList [mkPackageName "lib-a"])
+                        (mkModuleCount 2)
+                opts =
+                    CliOptions
+                        { cliCommand = CmdDepWeight (mkPackageName "consumer")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgLibA, pkgLibB, pkgConsumerBase], buildGraph [pkgLibA, pkgConsumerHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta opts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-008: JSON output MUST contain "REMOVED"
+                            -- annotation for lib-b (base-only dep). Stub produces plain
+                            -- dep-weight JSON (no "REMOVED" key) → FAILS on stub.
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
+
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 

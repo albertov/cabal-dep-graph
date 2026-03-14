@@ -18,6 +18,9 @@ module CabalDepGraph.Runner (
     -- * Dispatch
     runOnGraph,
 
+    -- * Delta dispatch (stub — cabal-graph-9mb.5.3)
+    runOnGraphDelta,
+
     -- * Evolution dispatch (stub)
     runEvolutionCommand,
 ) where
@@ -223,6 +226,31 @@ runOnGraph opts graph =
             pure (RunResult txt exitCode)
         CmdHelp ->
             pure (RunResult "" ExitSuccess)
+
+------------------------------------------------------------------------
+-- Delta dispatch (stub)
+------------------------------------------------------------------------
+
+{- | Dispatch a parsed 'CliOptions' against a base/head 'DepGraph' pair.
+
+When @--delta@ is active, the head graph is queried and results are
+annotated according to changes between base and head:
+
+  * 'WHY_DEPENDS-SC-005': why-depends output includes @NEW@ marker for
+    paths that exist only in the head.
+  * 'DELTA_MODE-FR-005' / 'DELTA_MODE-SC-007': blast-radius output includes
+    @CHANGED@ marker when the set of affected packages differs.
+  * 'DELTA_MODE-FR-005' / 'DELTA_MODE-SC-008': dep-weight output includes
+    @REMOVED@ marker when a package is absent in the head but present in
+    the base.
+
+STUB: delegates to 'runOnGraph' on the head graph; delta annotation
+rendering is not yet implemented.
+
+cabal-graph-9mb.5.3
+-}
+runOnGraphDelta :: CliOptions -> DepGraph -> DepGraph -> Either AppError RunResult
+runOnGraphDelta opts _base = runOnGraph opts
 
 ------------------------------------------------------------------------
 -- Lint helpers
