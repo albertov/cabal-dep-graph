@@ -61,6 +61,7 @@ executable cabal-dep-graph
   build-depends:
     , base            >=4.17 && <5
     , cabal-dep-graph
+    , text            >=1.2  && <3
 
 test-suite cabal-dep-graph-test
   import:         lang

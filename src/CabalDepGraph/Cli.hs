@@ -296,7 +296,30 @@ isHelpFlag "--help" = True
 isHelpFlag "-h" = True
 isHelpFlag _ = False
 
--- | Stub: structured help text for the CLI.
--- RED: returns empty text — tests requiring structured sections will fail.
+-- | Structured help text for the CLI.
 renderHelpText :: Text
-renderHelpText = error "renderHelpText: not implemented"
+renderHelpText =
+    T.unlines
+        [ "cabal-dep-graph -- Cabal package dependency analysis tool"
+        , ""
+        , "Usage:"
+        , "  cabal-dep-graph <command> [<args>] [<flags>]"
+        , "  cabal-dep-graph --help | -h"
+        , ""
+        , "Commands:"
+        , "  blast-radius <pkg>          Packages transitively affected if <pkg> changes."
+        , "  why-depends <src> <tgt>     All dependency paths from <src> to <tgt>."
+        , "  dep-weight <pkg>            Weighted dependency count for <pkg>."
+        , "  depth [<pkg>]               Maximum dependency depth (or for one package)."
+        , "  hub-score [<pkg>]           Hub centrality score (or for one package)."
+        , "  ripple-score <pkg>          Change-ripple score for <pkg>."
+        , "  ripple-report               Full ripple-score report for all packages."
+        , ""
+        , "Global flags:"
+        , "  --delta[=<rev>|=<r1>..<r2>] Restrict analysis to packages changed in range."
+        , "  --evolution=<r1>..<r2>      Compare metrics across a revision range."
+        , "  --json                      Output results as JSON."
+        , "  --html                      Output results as HTML."
+        , "  --no-color                  Disable ANSI colour in terminal output."
+        , "  --help, -h                  Show this help text and exit."
+        ]
