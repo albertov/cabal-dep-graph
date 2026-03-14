@@ -8,6 +8,9 @@ module CabalDepGraph.Cli (
     -- * Parsers
     parseCliArgs,
     parseCliText,
+
+    -- * Help text
+    renderHelpText,
 ) where
 
 import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
@@ -37,6 +40,7 @@ data Command
     | CmdHubScore !(Maybe PackageName)
     | CmdRippleScore !PackageName
     | CmdRippleReport
+    | CmdHelp
     deriving (Show, Eq)
 
 ------------------------------------------------------------------------
@@ -83,6 +87,16 @@ emptyFlags =
 parseCliArgs :: [String] -> Either AppError CliOptions
 parseCliArgs [] =
     Left (GitError "cabal-dep-graph: no command given")
+parseCliArgs args
+    | any isHelpFlag args =
+        Right
+            CliOptions
+                { cliCommand = CmdHelp
+                , cliDelta = Nothing
+                , cliEvolution = Nothing
+                , cliOutput = Terminal Auto
+                , cliLint = Nothing
+                }
 parseCliArgs (cmdStr : rest) = do
     let (flagArgs, positionals) = partitionArgs rest
     fs <- parseFlagArgs flagArgs
@@ -271,3 +285,18 @@ parseCommand cmd _ =
 -- | Convenience wrapper: convert 'Text' args to 'String' first.
 parseCliText :: [Text] -> Either AppError CliOptions
 parseCliText = parseCliArgs . map T.unpack
+
+------------------------------------------------------------------------
+-- Help text
+------------------------------------------------------------------------
+
+-- | Check whether a single argument is a help flag.
+isHelpFlag :: String -> Bool
+isHelpFlag "--help" = True
+isHelpFlag "-h" = True
+isHelpFlag _ = False
+
+-- | Stub: structured help text for the CLI.
+-- RED: returns empty text — tests requiring structured sections will fail.
+renderHelpText :: Text
+renderHelpText = error "renderHelpText: not implemented"

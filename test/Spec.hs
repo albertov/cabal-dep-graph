@@ -3,7 +3,7 @@ module Main (main) where
 import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
-import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
+import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs, renderHelpText)
 import CabalDepGraph.Delta (metricDeltaFor, packageAnnotations, resolveDeltaRange)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Evolution (withEvolution)
@@ -4380,6 +4380,86 @@ spec = describe "CabalDepGraph scaffold" $ do
                         "expected MutuallyExclusiveFlags but got: " <> show other
                 Right _ ->
                     expectationFailure "expected Left MutuallyExclusiveFlags but got Right"
+
+        -- -----------------------------------------------------------------------
+        -- CLI_HELP tests (cabal-graph-9mb.10.2)
+        -- -----------------------------------------------------------------------
+
+        -- | CLI_HELP-UX-001: --help flag anywhere in args yields Right CmdHelp.
+        -- RED: parseCliArgs ["--help"] does not yet return CmdHelp — stub returns error "renderHelpText: not implemented"
+        -- when accessed, but the parse path itself must return CmdHelp.
+        it "CLI_HELP-UX-001: parseCliArgs [\"--help\"] yields Right CmdHelp" $ do
+            -- CLI_HELP-UX-001: bare --help parses to CmdHelp
+            let result = parseCliArgs ["--help"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right CmdHelp but got Left: " <> show err
+                Right opts ->
+                    cliCommand opts `shouldBe` CmdHelp
+
+        -- | CLI_HELP-UX-001: -h short form yields Right CmdHelp.
+        it "CLI_HELP-UX-001: parseCliArgs [\"-h\"] yields Right CmdHelp" $ do
+            -- CLI_HELP-UX-001: short -h parses to CmdHelp
+            let result = parseCliArgs ["-h"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right CmdHelp but got Left: " <> show err
+                Right opts ->
+                    cliCommand opts `shouldBe` CmdHelp
+
+        -- | CLI_HELP-UX-002: --help mixed with subcommand yields Right CmdHelp (help flag wins).
+        it "CLI_HELP-UX-002: parseCliArgs [\"blast-radius\", \"--help\"] yields Right CmdHelp" $ do
+            -- CLI_HELP-UX-002: --help alongside a subcommand still triggers help
+            let result = parseCliArgs ["blast-radius", "--help"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right CmdHelp but got Left: " <> show err
+                Right opts ->
+                    cliCommand opts `shouldBe` CmdHelp
+
+        -- | CLI_HELP-UX-003: renderHelpText contains "Usage:" section.
+        -- RED: renderHelpText is a stub (error "not implemented") — will throw on evaluation.
+        it "CLI_HELP-UX-003: renderHelpText contains \"Usage:\" section" $ do
+            -- CLI_HELP-UX-003: structured help must have Usage section
+            renderHelpText `shouldSatisfy` T.isInfixOf "Usage:"
+
+        -- | CLI_HELP-UX-003: renderHelpText contains "Commands:" section.
+        it "CLI_HELP-UX-003: renderHelpText contains \"Commands:\" section" $ do
+            -- CLI_HELP-UX-003: structured help must have Commands section
+            renderHelpText `shouldSatisfy` T.isInfixOf "Commands:"
+
+        -- | CLI_HELP-UX-004: renderHelpText lists all command tokens.
+        it "CLI_HELP-UX-004: renderHelpText lists all command tokens" $ do
+            -- CLI_HELP-UX-004: every command must appear in help text
+            let cmds =
+                    [ "blast-radius"
+                    , "why-depends"
+                    , "dep-weight"
+                    , "depth"
+                    , "hub-score"
+                    , "ripple-score"
+                    , "ripple-report"
+                    ]
+            mapM_
+                ( \cmd ->
+                    renderHelpText
+                        `shouldSatisfy` T.isInfixOf cmd
+                )
+                cmds
+
+        -- | CLI_HELP-UX-004: renderHelpText lists key global flags.
+        it "CLI_HELP-UX-004: renderHelpText lists key global flags" $ do
+            -- CLI_HELP-UX-004: key flags must appear in help text for discoverability
+            let flags = ["--delta", "--evolution", "--json", "--html", "--no-color"]
+            mapM_
+                ( \f ->
+                    renderHelpText
+                        `shouldSatisfy` T.isInfixOf f
+                )
+                flags
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Error RED tests
