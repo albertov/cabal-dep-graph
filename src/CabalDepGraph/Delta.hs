@@ -61,6 +61,8 @@ graphEdges g =
   * 'Unchanged' — edge exists in both the base and head graphs
 
 Only internal edges (those tracked in the adjacency map) are considered.
+
+DELTA_MODE-FR-005: Provides core diff capability for edge-level annotations
 -}
 edgeAnnotations :: DepGraph -> DepGraph -> Map Edge DeltaAnnotation
 edgeAnnotations base hd =
