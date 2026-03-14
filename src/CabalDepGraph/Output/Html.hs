@@ -58,6 +58,8 @@ import CabalDepGraph.Score.Types (
 import CabalDepGraph.Types (
     Delta (..),
     EvolutionPoint (..),
+    EvolutionState (..),
+    EvolutionValue (..),
     unCommitSHA,
     unModuleCount,
     unPackageName,
@@ -536,7 +538,7 @@ block for browser-side chart rendering.
 
 EVOLUTION_MODE-SC-009 / EVOLUTION_MODE-FR-006
 -}
-renderEvolutionHtml :: [EvolutionPoint Text] -> Text
+renderEvolutionHtml :: [EvolutionPoint (EvolutionValue Text)] -> Text
 renderEvolutionHtml pts =
     doc "Evolution Series" body
   where
@@ -576,24 +578,38 @@ renderEvolutionHtml pts =
             <> "</div>\n"
 
     renderRow pt =
-        "<tr"
-            <> " data-commit=\""
-            <> escapeHtml (unCommitSHA (epCommit pt))
-            <> "\""
-            <> " data-date=\""
-            <> escapeHtml (showT (epDate pt))
-            <> "\""
-            <> ">"
-            <> "<td>"
-            <> escapeHtml (unCommitSHA (epCommit pt))
-            <> "</td>"
-            <> "<td>"
-            <> showT (epDate pt)
-            <> "</td>"
-            <> "<td class=\"val\">"
-            <> escapeHtml (epValue pt)
-            <> "</td>"
-            <> "</tr>\n"
+        let ev = epValue pt
+            stateText = case evState ev of
+                EvolutionAbsent -> "ABSENT"
+                EvolutionNew -> "NEW"
+                EvolutionPresent -> "PRESENT"
+                EvolutionRemoved -> "REMOVED"
+            cellText = case (evState ev, evValue ev) of
+                (EvolutionAbsent, _) -> "ABSENT"
+                (EvolutionRemoved, _) -> "REMOVED"
+                (_, Just v) -> escapeHtml v
+                (_, Nothing) -> stateText
+         in "<tr"
+                <> " data-commit=\""
+                <> escapeHtml (unCommitSHA (epCommit pt))
+                <> "\""
+                <> " data-date=\""
+                <> escapeHtml (showT (epDate pt))
+                <> "\""
+                <> " data-state=\""
+                <> stateText
+                <> "\""
+                <> ">"
+                <> "<td>"
+                <> escapeHtml (unCommitSHA (epCommit pt))
+                <> "</td>"
+                <> "<td>"
+                <> showT (epDate pt)
+                <> "</td>"
+                <> "<td class=\"val\">"
+                <> cellText
+                <> "</td>"
+                <> "</tr>\n"
 
 ------------------------------------------------------------------------
 -- Stub renderers (RED phase — placeholder bodies)

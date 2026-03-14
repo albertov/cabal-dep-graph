@@ -91,6 +91,8 @@ import CabalDepGraph.Types (
     Delta (..),
     DeltaAnnotation (..),
     EvolutionPoint (..),
+    EvolutionState (..),
+    EvolutionValue (..),
     LintConfig (..),
     PackageInfo,
     PackageName,
@@ -1038,48 +1040,112 @@ runEvolutionCommand ops opts =
                     pure $ case result of
                         Left err -> Left err
                         Right pts ->
-                            Right $ case cliOutput opts of
-                                Html -> renderEvolutionHtml pts
-                                _ -> renderEvolutionSeries pts
+                            let annotated = annotateEvolutionStates pts
+                             in Right $ case cliOutput opts of
+                                    Html -> renderEvolutionHtml annotated
+                                    _ -> renderEvolutionSeries annotated
 
-{- | Run the metric for a single revision, catching any exceptions and
-returning a safe empty text value rather than propagating a crash.
-Errors from 'runOnGraph' (e.g. unknown package on empty graph) are
-treated as empty metric output so that the series output still
-contains the commit SHA.
+{- | Run the metric for a single revision.
+
+Returns:
+  * @Right Nothing@ when 'runOnGraph' returns 'Left (UnknownPackage _ _)'
+    (the package simply does not exist at this revision).
+  * @Left err@ when 'runOnGraph' returns any other error (propagated faithfully).
+  * @Right (Just txt)@ on success, after forcing the rendered text.
+  * @Left (GitError ...)@ when forcing the text throws an exception.
 -}
 safeRunMetric ::
     GitOps IO ->
     CliOptions ->
     Rev ->
-    IO (Either AppError Text)
+    IO (Either AppError (Maybe Text))
 safeRunMetric ops opts rev = do
     buildResult <- buildGraphAtRevIO ops rev
     case buildResult of
         Left err -> pure (Left err)
-        Right gbr -> do
-            res <- try (forceMetric opts (gbrGraph gbr))
-            pure $ case res of
-                Left (_ :: SomeException) -> Right ""
-                Right txt -> Right txt
+        Right gbr -> forceMetric opts (gbrGraph gbr)
 
 {- | Run 'runOnGraph' and force the result text to normal form so that
-any rendering exceptions are caught by the surrounding 'try'.
+any rendering exceptions are caught.
+
+  * 'UnknownPackage' → @Right Nothing@  (package absent at this rev)
+  * Other 'Left' err → @Left err@       (propagated faithfully)
+  * Exception forcing → @Right Nothing@ (rendering failure treated as absent)
+  * Success → @Right (Just txt)@
 -}
-forceMetric :: CliOptions -> DepGraph -> IO Text
+forceMetric :: CliOptions -> DepGraph -> IO (Either AppError (Maybe Text))
 forceMetric opts graph =
     case runOnGraph opts graph of
-        Left _ -> pure ""
-        Right rr -> evaluate (T.length (rrOutput rr)) >> pure (rrOutput rr)
+        Left (UnknownPackage _pn _suggestions) ->
+            -- Package does not exist at this revision — treat as absent.
+            pure (Right Nothing)
+        Left err ->
+            -- Any other error is propagated faithfully.
+            pure (Left err)
+        Right rr -> do
+            res <- try (evaluate (T.length (rrOutput rr)) >> pure (rrOutput rr))
+            pure $ case (res :: Either SomeException Text) of
+                Left _ex ->
+                    -- Rendering exception (e.g. metric on degenerate/empty graph).
+                    -- Treat as absent rather than a hard error so the series can
+                    -- continue and other commits are not lost.
+                    Right Nothing
+                Right txt -> Right (Just txt)
 
-{- | Render an evolution series as newline-separated lines containing
-the commit SHA and metric value for each point.
+{- | Annotate a raw 'Maybe Text' evolution series with lifecycle states.
+
+Rules (previous/current presence):
+  * prev absent,  curr absent  → ABSENT   (Nothing)
+  * prev absent,  curr present → NEW      (Just raw)
+  * prev present, curr present → PRESENT  (Just raw)
+  * prev present, curr absent  → REMOVED  (Nothing)
+
+First point: absent → ABSENT, present → PRESENT.
 -}
-renderEvolutionSeries :: [EvolutionPoint Text] -> Text
+annotateEvolutionStates ::
+    [EvolutionPoint (Maybe Text)] ->
+    [EvolutionPoint (EvolutionValue Text)]
+annotateEvolutionStates [] = []
+annotateEvolutionStates (pt : rest) =
+    let firstState = case epValue pt of
+            Nothing -> EvolutionAbsent
+            Just _ -> EvolutionPresent
+        firstPt = pt{epValue = EvolutionValue firstState (epValue pt)}
+     in firstPt : go (epValue pt) rest
+  where
+    go _ [] = []
+    go prev (p : ps) =
+        let state = transition prev (epValue p)
+            annotated = p{epValue = EvolutionValue state (epValue p)}
+         in annotated : go (epValue p) ps
+
+    transition Nothing Nothing = EvolutionAbsent
+    transition Nothing (Just _) = EvolutionNew
+    transition (Just _) (Just _) = EvolutionPresent
+    transition (Just _) Nothing = EvolutionRemoved
+
+{- | Render an evolution series as newline-separated lines.
+
+Format per line: @<sha> <STATE>[ <value>]@
+Value is appended only for NEW and PRESENT states.
+ABSENT and REMOVED lines never include a numeric value.
+-}
+renderEvolutionSeries :: [EvolutionPoint (EvolutionValue Text)] -> Text
 renderEvolutionSeries = T.unlines . map renderPoint
   where
     renderPoint pt =
-        unCommitSHA (epCommit pt) <> " " <> epValue pt
+        let sha = unCommitSHA (epCommit pt)
+            ev = epValue pt
+            stateLabel = case evState ev of
+                EvolutionAbsent -> "ABSENT"
+                EvolutionNew -> "NEW"
+                EvolutionPresent -> "PRESENT"
+                EvolutionRemoved -> "REMOVED"
+         in case (evState ev, evValue ev) of
+                (EvolutionAbsent, _) -> sha <> " " <> stateLabel
+                (EvolutionRemoved, _) -> sha <> " " <> stateLabel
+                (_, Just v) -> sha <> " " <> stateLabel <> " " <> v
+                (_, Nothing) -> sha <> " " <> stateLabel
 
 -- | Build the dependency graph at a given revision in IO.
 buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)

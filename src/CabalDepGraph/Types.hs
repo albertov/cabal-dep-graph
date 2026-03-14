@@ -48,6 +48,12 @@ module CabalDepGraph.Types (
     -- * EvolutionPoint
     EvolutionPoint (..),
 
+    -- * EvolutionState
+    EvolutionState (..),
+
+    -- * EvolutionValue
+    EvolutionValue (..),
+
     -- * LintConfig
     LintConfig (..),
 
@@ -197,6 +203,25 @@ data EvolutionPoint a = EvolutionPoint
     { epCommit :: !CommitSHA
     , epDate :: !UTCTime
     , epValue :: !a
+    }
+    deriving (Show, Eq, Functor)
+
+-- | The lifecycle state of a metric at a given commit.
+data EvolutionState
+    = -- | The package/metric did not exist at this commit.
+      EvolutionAbsent
+    | -- | The package/metric appeared for the first time at this commit.
+      EvolutionNew
+    | -- | The package/metric was present (and had been previously present).
+      EvolutionPresent
+    | -- | The package/metric was present before but is now gone.
+      EvolutionRemoved
+    deriving (Show, Eq, Ord, Enum, Bounded)
+
+-- | A metric value annotated with its lifecycle state.
+data EvolutionValue a = EvolutionValue
+    { evState :: !EvolutionState
+    , evValue :: !(Maybe a)
     }
     deriving (Show, Eq, Functor)
 
