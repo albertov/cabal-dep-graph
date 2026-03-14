@@ -9,6 +9,10 @@ module CabalDepGraph.Git (
 
     -- * Production implementation
     mkGitOps,
+
+    -- * Injectable-runner implementation (for testing)
+    -- | GRAPH_CONSTRUCTION-NFR-001: all git interaction via controlled boundary.
+    mkGitOpsWithRunner,
 ) where
 
 import CabalDepGraph.Types (CommitSHA, Rev, mkCommitSHA, mkRev, unRev)
@@ -61,6 +65,24 @@ mkGitOps =
         , readFile = prodReadFile
         , mergeBase = prodMergeBase
         , logCabalCommits = prodLogCabalCommits
+        }
+
+{- | Construct a 'GitOps IO' using a caller-supplied runner for git commands.
+
+The runner receives the list of arguments (without the leading @\"git\"@) and
+returns stdout as 'Text'.  This is the controlled boundary required by
+GRAPH_CONSTRUCTION-NFR-001 and used by tests to spy on invocation shape.
+
+RED stub: ignores the runner and returns empty / default values.
+Real behaviour is implemented in the GREEN phase.
+-}
+mkGitOpsWithRunner :: ([Text] -> IO Text) -> GitOps IO
+mkGitOpsWithRunner _runner =
+    GitOps
+        { listFiles = \_rev -> pure []
+        , readFile = \_rev _path -> pure mempty
+        , mergeBase = \rev1 _rev2 -> pure rev1
+        , logCabalCommits = \_from _to -> pure []
         }
 
 {- | Run a git command via Shelly, returning trimmed stdout.

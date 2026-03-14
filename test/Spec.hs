@@ -7,7 +7,7 @@ import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
 import CabalDepGraph.Delta (metricDeltaFor, packageAnnotations, resolveDeltaRange)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Evolution (withEvolution)
-import CabalDepGraph.Git (GitOps (..), mkGitOps)
+import CabalDepGraph.Git (GitOps (..), mkGitOps, mkGitOpsWithRunner)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
 import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
@@ -89,6 +89,7 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (SomeException, bracket, catch, evaluate, try)
 import Control.Monad (forM_, void)
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -776,6 +777,57 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "mergeBase HEAD HEAD returns non-empty rev" $ do
             rev <- mergeBase mkGitOps (mkRev "HEAD") (mkRev "HEAD")
             T.null (unRev rev) `shouldBe` False
+
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.12.5: injectable-runner invocation-shape tests (RED)
+        -- -----------------------------------------------------------------------
+
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via controlled boundary.
+        -- \| GRAPH_CONSTRUCTION-FR-001: listFiles should invoke git ls-tree exactly.
+        -- IORef spy captures every arg vector passed to the runner.
+        -- RED: stub ignores runner entirely → spy records 0 calls → assertions fail.
+        it "GRAPH_CONSTRUCTION-NFR-001: listFiles calls runner once with [\"ls-tree\",\"-r\",\"--name-only\",<rev>]" $ do
+            callsRef <- newIORef ([] :: [[T.Text]])
+            let spyRunner args = do
+                    modifyIORef' callsRef (args :)
+                    pure ""
+            let ops = mkGitOpsWithRunner spyRunner
+            let rev = mkRev "abc123"
+            _ <- listFiles ops rev
+            calls <- readIORef callsRef
+            length calls `shouldBe` 1
+            head calls `shouldBe` ["ls-tree", "-r", "--name-only", "abc123"]
+
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via controlled boundary.
+        -- \| GRAPH_CONSTRUCTION-FR-002: readFile should invoke git show <rev>:<path> exactly.
+        -- RED: stub ignores runner → spy records 0 calls → assertions fail.
+        it "GRAPH_CONSTRUCTION-NFR-001: readFile calls runner once with [\"show\",<rev:path>]" $ do
+            callsRef <- newIORef ([] :: [[T.Text]])
+            let spyRunner args = do
+                    modifyIORef' callsRef (args :)
+                    pure ""
+            let ops = mkGitOpsWithRunner spyRunner
+            let rev = mkRev "deadbeef"
+            _ <- Git.readFile ops rev "pkg/foo.cabal"
+            calls <- readIORef callsRef
+            length calls `shouldBe` 1
+            head calls `shouldBe` ["show", "deadbeef:pkg/foo.cabal"]
+
+        -- \| GRAPH_CONSTRUCTION-NFR-001: all git interaction via controlled boundary.
+        -- logCabalCommits should invoke git log <from>..<to> --pretty=format:%H %aI -- *.cabal exactly.
+        -- RED: stub ignores runner → spy records 0 calls → assertions fail.
+        it "GRAPH_CONSTRUCTION-NFR-001: logCabalCommits calls runner once with [\"log\",<from..to>,\"--pretty=format:%H %aI\",\"--\",\"*.cabal\"]" $ do
+            callsRef <- newIORef ([] :: [[T.Text]])
+            let spyRunner args = do
+                    modifyIORef' callsRef (args :)
+                    pure ""
+            let ops = mkGitOpsWithRunner spyRunner
+            let fromRev = mkRev "aaaa"
+            let toRev = mkRev "bbbb"
+            _ <- logCabalCommits ops fromRev toRev
+            calls <- readIORef callsRef
+            length calls `shouldBe` 1
+            head calls `shouldBe` ["log", "aaaa..bbbb", "--pretty=format:%H %aI", "--", "*.cabal"]
 
     -- \| cabal-graph-9mb.12.1: map-backed mock GitOps (RED refined — final)
     describe "CabalDepGraph.Git.Mock" $ do
