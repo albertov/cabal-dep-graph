@@ -7519,6 +7519,84 @@ spec = describe "CabalDepGraph scaffold" $ do
                         -- Plain text series will NOT contain this -> RED failure.
                         T.isInfixOf "<script>" txt `shouldBe` True
 
+            -- | EVOLUTION_MODE-FR-006 / EVOLUTION_MODE-SC-009: Interactive line-chart hooks.
+            -- Beyond a bare table marker, the HTML must carry specific interactive-chart
+            -- data attributes so that the browser JS can wire zoom and tooltip behaviour,
+            -- and must include an SVG/polyline element for the actual line chart rendering.
+            -- RED: All three assertions below fail because renderEvolutionHtml emits only
+            -- a static <table> — no zoom attribute, no tooltip attribute, no <svg>.
+            describe "EVOLUTION_MODE-SC-009/FR-006: Html evolution output has interactive line-chart hooks" $ do
+                let sha1LcT = "aaaa111111111111111111111111111111111111"
+                    sha2LcT = "bbbb222222222222222222222222222222222222"
+                    sha1Lc = case mkCommitSHA sha1LcT of
+                        Right s -> s
+                        Left e  -> error $ "bad sha1 in line-chart: " <> e
+                    sha2Lc = case mkCommitSHA sha2LcT of
+                        Right s -> s
+                        Left e  -> error $ "bad sha2 in line-chart: " <> e
+                    fakeTS1Lc = UTCTime (fromGregorian 2025 3 1) 0
+                    fakeTS2Lc = UTCTime (fromGregorian 2025 3 2) 0
+                    rangeLc = EvolutionRange (mkRev "lc-from") (mkRev "lc-to")
+                    ioOpsLc =
+                        GitOps
+                            { listFiles = \_rev -> pure []
+                            , readFile  = \_rev _path -> pure ""
+                            , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                            , logCabalCommits = \from to ->
+                                if from == erFrom rangeLc && to == erTo rangeLc
+                                    then pure [(sha1Lc, fakeTS1Lc), (sha2Lc, fakeTS2Lc)]
+                                    else pure []
+                            }
+                    optsLc =
+                        CliOptions
+                            { cliCommand   = CmdRippleReport
+                            , cliEvolution = Just rangeLc
+                            , cliDelta     = Nothing
+                            , cliOutput    = Html
+                            , cliLint      = Nothing
+                            }
+
+                it "EVOLUTION_MODE-FR-006/SC-009: Html evolution output contains data-evolution-zoom marker" $ do
+                    result <- runEvolutionCommand ioOpsLc optsLc
+                    case result of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right txt ->
+                            -- The HTML must carry a data-evolution-zoom attribute so that
+                            -- browser JS can wire pan/zoom interactions on the chart.
+                            -- renderEvolutionHtml has no such attribute -> RED failure.
+                            T.isInfixOf "data-evolution-zoom" txt `shouldBe` True
+
+                it "EVOLUTION_MODE-FR-006/SC-009: Html evolution output contains data-evolution-tooltip marker" $ do
+                    result <- runEvolutionCommand ioOpsLc optsLc
+                    case result of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right txt ->
+                            -- The HTML must carry a data-evolution-tooltip attribute so that
+                            -- browser JS can wire hover tooltips over chart data points.
+                            -- renderEvolutionHtml has no such attribute -> RED failure.
+                            T.isInfixOf "data-evolution-tooltip" txt `shouldBe` True
+
+                it "EVOLUTION_MODE-FR-006/SC-009: Html evolution output contains SVG polyline hook for line chart" $ do
+                    result <- runEvolutionCommand ioOpsLc optsLc
+                    case result of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right txt ->
+                            -- The HTML must include either an <svg> element containing a
+                            -- <polyline> (or equivalent) for the rendered line chart, or at
+                            -- minimum a data-evolution-line-chart hook that the JS uses to
+                            -- inject the SVG chart. A plain <table> satisfies neither.
+                            -- renderEvolutionHtml emits only a <table> -> RED failure.
+                            ( T.isInfixOf "data-evolution-line-chart" txt
+                                || T.isInfixOf "<svg" txt
+                            )
+                                `shouldBe` True
+
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
