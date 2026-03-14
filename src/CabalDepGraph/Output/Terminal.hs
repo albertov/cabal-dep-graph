@@ -30,6 +30,7 @@ import CabalDepGraph.Score.Types (
     ReportSummary (..),
     RippleReportResult (..),
     RippleReportRow (..),
+    WhyDependsPath (..),
     WhyDependsResult (..),
     WhyDependsTreeNode (..),
     WhyPathAnnotation (..),
@@ -227,15 +228,24 @@ renderWhyDependsTerminal NoColor result = whyDependsPlain result
 renderWhyDependsTerminal Auto result = whyDependsPlain result
 renderWhyDependsTerminal Color result = whyDependsColor result
 
--- | Plain (NoColor) why-depends rendering.
+{- | Plain (NoColor) why-depends rendering.
+WHY_DEPENDS-FR-002: collapses shared path prefixes via 'collapseWhyDependsPaths'.
+-}
 whyDependsPlain :: WhyDependsResult -> Text
 whyDependsPlain result =
     let src = unPackageName (wdSource result)
         tgt = unPackageName (wdTarget result)
         header = "Why does " <> src <> " depend on " <> tgt <> "?\n"
-        numberedPaths = zip [(1 :: Int) ..] (wdPaths result)
-        renderPath (n, path) =
-            "  Path " <> T.pack (show n) <> ": " <> joinPath (map unPackageName path) <> "\n"
+        annotated =
+            [ WhyDependsPath ne WhyPathUnchanged
+            | p <- wdPaths result
+            , Just ne <- [NE.nonEmpty p]
+            ]
+        treeText = case NE.nonEmpty annotated of
+            Nothing -> "  (no dependency paths)\n"
+            Just ne ->
+                let tree = collapseWhyDependsPaths ne
+                 in renderNonDeltaTreeTerminal "" 1 tree
         truncationNotice =
             if wdTruncated result && wdTruncatedCount result > 0
                 then
@@ -243,25 +253,37 @@ whyDependsPlain result =
                         <> T.pack (show (wdTruncatedCount result))
                         <> " additional paths truncated)\n"
                 else ""
-     in header <> T.concat (map renderPath numberedPaths) <> truncationNotice
+     in header <> treeText <> truncationNotice
 
--- | Color why-depends rendering with box-drawing structure.
+{- | Color why-depends rendering with box-drawing structure.
+WHY_DEPENDS-FR-002: collapses shared path prefixes via 'collapseWhyDependsPaths'.
+-}
 whyDependsColor :: WhyDependsResult -> Text
 whyDependsColor result =
     let src = unPackageName (wdSource result)
         tgt = unPackageName (wdTarget result)
         w = 50
         headerContent = "Why does " <> src <> " depend on " <> tgt <> "?"
-        numberedPaths = zip [(1 :: Int) ..] (wdPaths result)
-        renderPath (n, path) =
+        annotated =
+            [ WhyDependsPath ne WhyPathUnchanged
+            | p <- wdPaths result
+            , Just ne <- [NE.nonEmpty p]
+            ]
+        treeText = case NE.nonEmpty annotated of
+            Nothing -> ""
+            Just ne ->
+                let tree = collapseWhyDependsPaths ne
+                 in renderNonDeltaTreeTerminal "" 1 tree
+        renderTreeLine line =
             withAnsi ansiBoldCyan "│"
-                <> padRight w ("  Path " <> T.pack (show n) <> ": " <> joinPath (map unPackageName path))
+                <> padRight w ("  " <> line)
                 <> withAnsi ansiBoldCyan "│"
                 <> "\n"
-        topBorder = withAnsi ansiBoldCyan (boxTop w) <> "\n"
-        headerLine = withAnsi ansiBoldCyan "│" <> withAnsi ansiBoldYellow (padRight w headerContent) <> withAnsi ansiBoldCyan "│" <> "\n"
-        midBorder = withAnsi ansiBoldCyan (boxMid w) <> "\n"
-        pathLines = T.concat (map renderPath numberedPaths)
+        pathLines =
+            T.concat $
+                map renderTreeLine $
+                    filter (not . T.null) $
+                        T.lines treeText
         truncationLine =
             if wdTruncated result && wdTruncatedCount result > 0
                 then
@@ -278,6 +300,9 @@ whyDependsColor result =
                         <> withAnsi ansiBoldCyan "│"
                         <> "\n"
                 else ""
+        topBorder = withAnsi ansiBoldCyan (boxTop w) <> "\n"
+        headerLine = withAnsi ansiBoldCyan "│" <> withAnsi ansiBoldYellow (padRight w headerContent) <> withAnsi ansiBoldCyan "│" <> "\n"
+        midBorder = withAnsi ansiBoldCyan (boxMid w) <> "\n"
         bottomBorder = withAnsi ansiBoldCyan (boxBottom w) <> "\n"
      in topBorder <> headerLine <> midBorder <> pathLines <> truncationLine <> bottomBorder
 
@@ -509,6 +534,50 @@ rippleReportColor result =
 ------------------------------------------------------------------------
 -- Why-depends delta renderer
 ------------------------------------------------------------------------
+
+{- | Render a 'WhyDependsTreeNode' recursively for non-delta terminal output.
+
+No annotation markers are shown — this is for plain why-depends output
+where all paths are implicitly present.  Internal-node chains are
+compressed with " -> " on one line until a branch or terminal is reached,
+so shared prefixes appear exactly once.
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004
+-}
+renderNonDeltaTreeTerminal :: Text -> Int -> WhyDependsTreeNode -> Text
+renderNonDeltaTreeTerminal prefix depth node =
+    let indent = T.replicate (depth * 2) " "
+        chainedPkg =
+            if T.null prefix
+                then unPackageName (wdtnPackage node)
+                else prefix <> " -> " <> unPackageName (wdtnPackage node)
+     in case node of
+            WhyDependsInternal _pkg children ->
+                case NE.toList children of
+                    [single] ->
+                        -- Single child: continue chaining on the same line.
+                        renderNonDeltaTreeTerminal chainedPkg depth single
+                    _ ->
+                        -- Multiple children: flush the chain, then branch.
+                        indent
+                            <> chainedPkg
+                            <> "\n"
+                            <> T.concat
+                                ( map
+                                    (renderNonDeltaTreeTerminal "" (depth + 1))
+                                    (NE.toList children)
+                                )
+            WhyDependsTerminalLeaf _pkg _ann ->
+                indent <> chainedPkg <> "\n"
+            WhyDependsTerminalBranch _pkg _ann children ->
+                indent
+                    <> chainedPkg
+                    <> "\n"
+                    <> T.concat
+                        ( map
+                            (renderNonDeltaTreeTerminal "" (depth + 1))
+                            (NE.toList children)
+                        )
 
 {- | Render a delta 'WhyDependsResult' (base vs head) as plain or ANSI-coloured
 terminal output, annotating each path as NEW, REMOVED, or UNCHANGED.

@@ -11,6 +11,7 @@ import CabalDepGraph.Git (GitOps (..), mkGitOps, mkGitOpsWithRunner)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
 import CabalDepGraph.Graph (DepGraph, buildGraph, outgoingDeps, unDepGraph)
+import CabalDepGraph.Lint (checkLint, checkLintDelta, validateLintConfig)
 import CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
     renderDepthHtml,
@@ -49,7 +50,6 @@ import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
-import CabalDepGraph.Lint (checkLint, checkLintDelta, validateLintConfig)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths, whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
@@ -98,7 +98,6 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (SomeException, bracket, catch, evaluate, try)
 import Control.Monad (forM_, void)
-import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -108,6 +107,7 @@ import Data.ByteString.Char8 qualified as BC8
 import Data.ByteString.Lazy qualified as BL
 import Data.ByteString.Lazy.Char8 qualified as BLC8
 import Data.Either (isLeft, isRight)
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, isSuffixOf, sort, sortBy)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -1573,7 +1573,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- the range queried by logCabalCommits.
             _noiseCheck = revNoise `seq` shaNoise `seq` ()
 
-        -- | EVOLUTION_MODE-FR-002 / EVOLUTION_MODE-FR-003 / EVOLUTION_MODE-SC-001
+        -- \| EVOLUTION_MODE-FR-002 / EVOLUTION_MODE-FR-003 / EVOLUTION_MODE-SC-001
         -- ripple-report metric: one EvolutionPoint per cabal-touching commit,
         -- values = total ripple score of the graph at that revision.
         -- rev1 has 2 packages, rev2 has 3 → ripple totals differ.
@@ -1581,19 +1581,19 @@ spec = describe "CabalDepGraph scaffold" $ do
         it "EVOLUTION_MODE-SC-001: ripple-report metric produces one point per commit in order" $
             let metric g = unRippleScore (rsTotalRipple (rrSummary (rippleReport g)))
                 result = withEvolution ops range metric
-            in case result of
-                Left err ->
-                    expectationFailure $
-                        "expected Right but got Left: " <> show err
-                Right points -> do
-                    length points `shouldBe` 2
-                    map epValue points `shouldBe` [1, 2]
-                    -- SC-001: commits are returned in exact order sha1 then sha2
-                    map epCommit points `shouldBe` [sha1, sha2]
-                    -- FR-002: noise SHA (outside range) must not appear in results
-                    all ((/= shaNoise) . epCommit) points `shouldBe` True
+             in case result of
+                    Left err ->
+                        expectationFailure $
+                            "expected Right but got Left: " <> show err
+                    Right points -> do
+                        length points `shouldBe` 2
+                        map epValue points `shouldBe` [1, 2]
+                        -- SC-001: commits are returned in exact order sha1 then sha2
+                        map epCommit points `shouldBe` [sha1, sha2]
+                        -- FR-002: noise SHA (outside range) must not appear in results
+                        all ((/= shaNoise) . epCommit) points `shouldBe` True
 
-        -- | EVOLUTION_MODE-SC-002
+        -- \| EVOLUTION_MODE-SC-002
         -- blast-radius metric: track evo-core's blast radius count over time.
         -- rev1: evo-core is depended on by evo-app → blast radius = 1
         -- rev2: evo-core is depended on by evo-app + evo-worker → blast radius = 2
@@ -1606,13 +1606,13 @@ spec = describe "CabalDepGraph scaffold" $ do
                             "impossible: blastRadius returned Left for evo-core: " <> show err
                     Right br -> brCount br
                 result = withEvolution ops range metric
-            in case result of
-                Left err ->
-                    expectationFailure $
-                        "expected Right but got Left: " <> show err
-                Right points -> do
-                    length points `shouldBe` 2
-                    map epValue points `shouldBe` [1, 2]
+             in case result of
+                    Left err ->
+                        expectationFailure $
+                            "expected Right but got Left: " <> show err
+                    Right points -> do
+                        length points `shouldBe` 2
+                        map epValue points `shouldBe` [1, 2]
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
@@ -2093,7 +2093,6 @@ spec = describe "CabalDepGraph scaffold" $ do
             let result = renderWhyDependsHtml truncatedFixture
              in result `shouldSatisfy` T.isInfixOf "additional paths truncated"
 
-
     -- -----------------------------------------------------------------------
     -- WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: tree-collapse adapter
     -- -----------------------------------------------------------------------
@@ -2115,16 +2114,16 @@ spec = describe "CabalDepGraph scaffold" $ do
             sharedPath2 = mkPath ["app", "api", "auth", "core"] WhyPathUnchanged
             paths2 = NonEmpty.fromList [sharedPath1, sharedPath2]
 
-        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- \| WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
         -- The root of the collapsed tree must be the shared prefix start ("app").
         -- STUB: collapseWhyDependsPaths returns a leaf from the LAST node of the
         -- first path ("core"), so wdtnPackage ≠ "app" → test fails on stub.
         it "WHY_DEPENDS-SC-004: root node package is 'app' (common prefix start)" $
-            -- | WHY_DEPENDS-FR-002: "display dependency paths as a tree structure that collapses common prefixes" | spec
+            -- \| WHY_DEPENDS-FR-002: "display dependency paths as a tree structure that collapses common prefixes" | spec
             let tree = collapseWhyDependsPaths paths2
              in wdtnPackage tree `shouldBe` mkPN "app"
 
-        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- \| WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
         -- The shared prefix "app -> api" must be collapsed: the tree rooted at "app"
         -- must have exactly one child "api" (not two separate "api" nodes).
         -- STUB: returns a terminal leaf, so wdtnChildren doesn't exist on the
@@ -2132,7 +2131,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- We assert the root is WhyDependsInternal (has children) and its sole
         -- child's package is "api".
         it "WHY_DEPENDS-SC-004: 'app -> api' shared prefix appears once (one 'api' child)" $
-            -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 | spec
+            -- \| WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 | spec
             let tree = collapseWhyDependsPaths paths2
              in case tree of
                     WhyDependsInternal _ children ->
@@ -2146,12 +2145,12 @@ spec = describe "CabalDepGraph scaffold" $ do
                         expectationFailure
                             "expected WhyDependsInternal root but got WhyDependsTerminalBranch"
 
-        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- \| WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
         -- After the shared "app -> api" prefix, the tree must branch into two children:
         -- "middleware" and "auth". This verifies the branching at the divergence point.
         -- STUB: returns a single leaf → branching is absent → test fails.
         it "WHY_DEPENDS-SC-004: 'api' node branches into 'middleware' and 'auth' children" $
-            -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 | spec
+            -- \| WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004 | spec
             let tree = collapseWhyDependsPaths paths2
                 -- Navigate: root(app) -> child(api) -> children should contain {middleware, auth}
                 apiNode = case tree of
@@ -2192,13 +2191,13 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             annotated = annotateWhyDependsDeltaPaths baseResult headResult
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The path "app -> api-server -> logging" appears only in head, so it
         -- must be annotated WhyPathNew.
         -- STUB: always returns WhyPathUnchanged → assertion fails.
         it "WHY_DEPENDS-SC-005: head-only path 'app->api-server->logging' is annotated WhyPathNew" $
-            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
-            -- | WHY_DEPENDS-SC-005: "new edge introduces path...mark that path NEW" | spec
+            -- \| WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- \| WHY_DEPENDS-SC-005: "new edge introduces path...mark that path NEW" | spec
             let matchingAnnot =
                     [ wdpAnnotation p
                     | p <- annotated
@@ -2207,19 +2206,20 @@ spec = describe "CabalDepGraph scaffold" $ do
              in case matchingAnnot of
                     [] ->
                         expectationFailure $
-                            "path " <> show (map unPackageName headNodes)
+                            "path "
+                                <> show (map unPackageName headNodes)
                                 <> " not found in annotated result"
                     (ann : _) ->
                         ann `shouldBe` WhyPathNew
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The path "app -> api-server -> core" appears in BOTH base and head,
         -- so it must be annotated WhyPathUnchanged.
         -- STUB: returns WhyPathUnchanged for all → this accidentally passes.
         -- Included to anchor the contract; it will start failing if the stub
         -- is changed to return WhyPathNew for everything.
         it "WHY_DEPENDS-SC-005: shared path 'app->api-server->core' is annotated WhyPathUnchanged" $
-            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- \| WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
             let matchingAnnot =
                     [ wdpAnnotation p
                     | p <- annotated
@@ -2228,7 +2228,8 @@ spec = describe "CabalDepGraph scaffold" $ do
              in case matchingAnnot of
                     [] ->
                         expectationFailure $
-                            "path " <> show (map unPackageName sharedPathNodes)
+                            "path "
+                                <> show (map unPackageName sharedPathNodes)
                                 <> " not found in annotated result"
                     (ann : _) ->
                         ann `shouldBe` WhyPathUnchanged
@@ -2260,13 +2261,13 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             annotatedRemoved = annotateWhyDependsDeltaPaths baseResultRemoved headResultRemoved
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The path "app -> api-server -> core" appears ONLY in base (not in head),
         -- so annotateWhyDependsDeltaPaths SHALL include it annotated WhyPathRemoved.
         -- STUB: iterates only over head paths → base-only path absent → expectationFailure.
         it "WHY_DEPENDS-SC-005: base-only path 'app->api-server->core' is annotated WhyPathRemoved" $
-            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
-            -- | WHY_DEPENDS-SC-005: "path exists only in base → annotate WhyPathRemoved" | spec
+            -- \| WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- \| WHY_DEPENDS-SC-005: "path exists only in base → annotate WhyPathRemoved" | spec
             let matchingAnnot =
                     [ wdpAnnotation p
                     | p <- annotatedRemoved
@@ -2281,13 +2282,13 @@ spec = describe "CabalDepGraph scaffold" $ do
                     (ann : _) ->
                         ann `shouldBe` WhyPathRemoved
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The head-only path "app -> api-server -> logging" must still be WhyPathNew.
         -- Validates the dual-side scenario (removed + new coexist).
         -- STUB: returns WhyPathUnchanged for head paths → annotation ≠ WhyPathNew → fails.
         it "WHY_DEPENDS-SC-005: head-only path 'app->api-server->logging' is WhyPathNew in REMOVED scenario" $
-            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
-            -- | WHY_DEPENDS-SC-005: "path exists only in head → annotate WhyPathNew" | spec
+            -- \| WHY_DEPENDS-FR-003: "when --delta active, annotate each path NEW/REMOVED/UNCHANGED" | spec
+            -- \| WHY_DEPENDS-SC-005: "path exists only in head → annotate WhyPathNew" | spec
             let matchingAnnot =
                     [ wdpAnnotation p
                     | p <- annotatedRemoved
@@ -2327,24 +2328,24 @@ spec = describe "CabalDepGraph scaffold" $ do
             deltaResult = Delta{deltaBase = baseResult, deltaHead = headResult}
             rendered = renderWhyDependsDeltaResult deltaResult
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The JSON output must include an "annotatedPaths" key.
         -- STUB: always emits UNCHANGED for all → this sub-test passes on stub (structure OK).
         -- Kept to verify the schema shape.
         it "WHY_DEPENDS-SC-005 JSON: 'annotatedPaths' key is present in output" $
-            -- | WHY_DEPENDS-FR-003: "when --delta active, annotate each path" | spec
+            -- \| WHY_DEPENDS-FR-003: "when --delta active, annotate each path" | spec
             case rendered of
                 Aeson.Object obj ->
                     KeyMap.member "annotatedPaths" obj `shouldBe` True
                 other ->
                     expectationFailure $ "expected JSON Object but got: " <> show other
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The head-only path (app -> api-server -> logging) must appear in
         -- annotatedPaths with annotation "NEW".
         -- STUB: emits UNCHANGED for all → annotation is "UNCHANGED" ≠ "NEW" → test fails.
         it "WHY_DEPENDS-SC-005 JSON: head-only path 'app->api-server->logging' has annotation \"NEW\"" $
-            -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005 | spec
+            -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005 | spec
             let newPathTexts = map unPackageName newHeadPath
                 annotatedPaths = case rendered of
                     Aeson.Object obj ->
@@ -2394,14 +2395,14 @@ spec = describe "CabalDepGraph scaffold" $ do
             deltaJsonResult = Delta{deltaBase = baseJsonResult, deltaHead = headJsonResult}
             renderedRemoved = renderWhyDependsDeltaResult deltaJsonResult
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- The base-only path (app -> auth -> crypto) MUST appear in annotatedPaths
         -- with annotation "REMOVED".
         -- STUB: iterates only over head paths → base-only path absent →
         --   matchAnnotation = [] → expectationFailure.
         it "WHY_DEPENDS-SC-005 JSON: base-only path 'app->auth->crypto' has annotation \"REMOVED\"" $
-            -- | WHY_DEPENDS-FR-003: "base-only path SHALL be annotated REMOVED" | spec
-            -- | WHY_DEPENDS-SC-005: "path only in base → REMOVED" | spec
+            -- \| WHY_DEPENDS-FR-003: "base-only path SHALL be annotated REMOVED" | spec
+            -- \| WHY_DEPENDS-SC-005: "path only in base → REMOVED" | spec
             let basePathTexts = map unPackageName baseOnlyJsonPath
                 annotatedPathsR = case renderedRemoved of
                     Aeson.Object obj ->
@@ -2424,7 +2425,6 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 <> " not found in annotatedPaths JSON; stub omits base-only paths"
                     (ann : _) ->
                         ann `shouldBe` "REMOVED"
-
 
     -- \| DEPTH-FR-001 / DEPTH-FR-002 / DEPTH-SC-001 / DEPTH-SC-002 / DEPTH-EDGE-001
     describe "CabalDepGraph.Query.Depth" $ do
@@ -4002,13 +4002,13 @@ spec = describe "CabalDepGraph scaffold" $ do
 
             -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
             -- Fixture: source=a, target=c, paths=[[a,b,c]], truncated=False
-            -- STUB: returns "" → fails.
+            -- Updated: now uses collapsed prefix-tree format (WHY_DEPENDS-FR-002).
             it "OUTPUT_MODES-FR-002: renderWhyDependsTerminal NoColor snapshot (a->c via [a,b,c])" $
                 let fixture = mkWhyDependsResult pkgA pkgC [[pkgA, pkgB, pkgC]] False 0
                     result = renderWhyDependsTerminal NoColor fixture
                     expected =
                         "Why does a depend on c?\n"
-                            <> "  Path 1: a -> b -> c\n"
+                            <> "  a -> b -> c\n"
                  in result `shouldBe` expected
 
             -- \| OUTPUT_MODES-FR-002 / OUTPUT_MODES-SC-017
@@ -4854,7 +4854,7 @@ spec = describe "CabalDepGraph scaffold" $ do
         -- CLI_HELP tests (cabal-graph-9mb.10.2)
         -- -----------------------------------------------------------------------
 
-        -- | CLI_HELP-UX-001: --help flag anywhere in args yields Right CmdHelp.
+        -- \| CLI_HELP-UX-001: --help flag anywhere in args yields Right CmdHelp.
         -- RED: parseCliArgs ["--help"] does not yet return CmdHelp — stub returns error "renderHelpText: not implemented"
         -- when accessed, but the parse path itself must return CmdHelp.
         it "CLI_HELP-UX-001: parseCliArgs [\"--help\"] yields Right CmdHelp" $ do
@@ -4867,7 +4867,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right opts ->
                     cliCommand opts `shouldBe` CmdHelp
 
-        -- | CLI_HELP-UX-001: -h short form yields Right CmdHelp.
+        -- \| CLI_HELP-UX-001: -h short form yields Right CmdHelp.
         it "CLI_HELP-UX-001: parseCliArgs [\"-h\"] yields Right CmdHelp" $ do
             -- CLI_HELP-UX-001: short -h parses to CmdHelp
             let result = parseCliArgs ["-h"]
@@ -4878,7 +4878,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right opts ->
                     cliCommand opts `shouldBe` CmdHelp
 
-        -- | CLI_HELP-UX-002: --help mixed with subcommand yields Right CmdHelp (help flag wins).
+        -- \| CLI_HELP-UX-002: --help mixed with subcommand yields Right CmdHelp (help flag wins).
         it "CLI_HELP-UX-002: parseCliArgs [\"blast-radius\", \"--help\"] yields Right CmdHelp" $ do
             -- CLI_HELP-UX-002: --help alongside a subcommand still triggers help
             let result = parseCliArgs ["blast-radius", "--help"]
@@ -4889,18 +4889,18 @@ spec = describe "CabalDepGraph scaffold" $ do
                 Right opts ->
                     cliCommand opts `shouldBe` CmdHelp
 
-        -- | CLI_HELP-UX-003: renderHelpText contains "Usage:" section.
+        -- \| CLI_HELP-UX-003: renderHelpText contains "Usage:" section.
         -- RED: renderHelpText is a stub (error "not implemented") — will throw on evaluation.
         it "CLI_HELP-UX-003: renderHelpText contains \"Usage:\" section" $ do
             -- CLI_HELP-UX-003: structured help must have Usage section
             renderHelpText `shouldSatisfy` T.isInfixOf "Usage:"
 
-        -- | CLI_HELP-UX-003: renderHelpText contains "Commands:" section.
+        -- \| CLI_HELP-UX-003: renderHelpText contains "Commands:" section.
         it "CLI_HELP-UX-003: renderHelpText contains \"Commands:\" section" $ do
             -- CLI_HELP-UX-003: structured help must have Commands section
             renderHelpText `shouldSatisfy` T.isInfixOf "Commands:"
 
-        -- | CLI_HELP-UX-004: renderHelpText lists all command tokens.
+        -- \| CLI_HELP-UX-004: renderHelpText lists all command tokens.
         it "CLI_HELP-UX-004: renderHelpText lists all command tokens" $ do
             -- CLI_HELP-UX-004: every command must appear in help text
             let cmds =
@@ -4919,7 +4919,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 )
                 cmds
 
-        -- | CLI_HELP-UX-004: renderHelpText lists key global flags.
+        -- \| CLI_HELP-UX-004: renderHelpText lists key global flags.
         it "CLI_HELP-UX-004: renderHelpText lists key global flags" $ do
             -- CLI_HELP-UX-004: key flags must appear in help text for discoverability
             let flags = ["--delta", "--evolution", "--json", "--html", "--no-color"]
@@ -5223,7 +5223,7 @@ spec = describe "CabalDepGraph scaffold" $ do
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.RippleReport RED tests
     -- -----------------------------------------------------------------------
-    -- | RIPPLE_REPORT-FR-001 / RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-002 / RIPPLE_REPORT-SC-003 / RIPPLE_REPORT-SC-002
+    -- \| RIPPLE_REPORT-FR-001 / RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-002 / RIPPLE_REPORT-SC-003 / RIPPLE_REPORT-SC-002
     describe "CabalDepGraph.Query.RippleReport" $ do
         let mkPI20 n deps =
                 mkPackageInfo
@@ -5270,7 +5270,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 | n == "chain-07" = 19
                 | otherwise = 0
 
-        -- | RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-001: all 20 rows, sorted
+        -- \| RIPPLE_REPORT-SC-001 / RIPPLE_REPORT-FR-001: all 20 rows, sorted
         -- descending by ripple-score, all columns populated with exact expected values.
         it "RIPPLE_REPORT-SC-001/FR-001: 20 rows sorted desc by ripple-score, all columns exact" $
             case buildGraph pkgs20 of
@@ -5285,7 +5285,8 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- RIPPLE_REPORT-SC-001: all columns populated — name included
                     let expectedNames =
                             Set.fromList $
-                                map (mkPackageName . T.pack)
+                                map
+                                    (mkPackageName . T.pack)
                                     ( ["chain-01", "chain-02", "chain-03", "chain-04", "chain-05", "chain-06", "chain-07"]
                                         ++ ["extra-" <> pad2 i | i <- [1 .. 13 :: Int]]
                                     )
@@ -5306,7 +5307,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                         rrBlastRadius row `shouldBe` expectedBlast n
                         unRippleScore (rrRippleScore row) `shouldBe` expectedBlast n
 
-        -- | RIPPLE_REPORT-SC-003 / RIPPLE_REPORT-FR-002: summary exact values
+        -- \| RIPPLE_REPORT-SC-003 / RIPPLE_REPORT-FR-002: summary exact values
         -- totalPackages=20, totalEdges=45, graphDepth=6, totalRipple=60
         it "RIPPLE_REPORT-SC-003/FR-002: summary exact: 20 pkgs, 45 edges, depth 6, ripple 60" $
             case buildGraph pkgs20 of
@@ -5318,7 +5319,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     rsGraphDepth summary `shouldBe` 6
                     unRippleScore (rsTotalRipple summary) `shouldBe` 60
 
-        -- | RIPPLE_REPORT-SC-002: core-types(ripple=500) appears above utils(ripple=200)
+        -- \| RIPPLE_REPORT-SC-002: core-types(ripple=500) appears above utils(ripple=200)
         it "RIPPLE_REPORT-SC-002: core-types (score 500) appears before utils (score 200) in rrRows" $ do
             let mkPIw n deps w =
                     mkPackageInfo
@@ -5758,90 +5759,90 @@ spec = describe "CabalDepGraph scaffold" $ do
                         resolveDeltaRange noMergeOps (ExplicitBase (mkRev (T.pack b)))
                             `shouldBe` Right (mkRev (T.pack b), mkRev "HEAD")
 
-    -- | OUTPUT_MODES-FR-006, OUTPUT_MODES-FR-007, OUTPUT_MODES-EDGE-002
+    -- \| OUTPUT_MODES-FR-006, OUTPUT_MODES-FR-007, OUTPUT_MODES-EDGE-002
     describe "CabalDepGraph.Lint" $ do
         let mkReport core api util =
-              mkRippleReportResult
-                (ReportSummary 3 2 4 (mkRippleScore (core + api + util)))
-                [ RippleReportRow (mkPackageName "core-types") (mkRippleScore core) 8 (mkModuleCount 40) 3 5
-                , RippleReportRow (mkPackageName "api")        (mkRippleScore api) 5 (mkModuleCount 20) 2 3
-                , RippleReportRow (mkPackageName "util")       (mkRippleScore util) 3 (mkModuleCount 10) 1 2
-                ]
+                mkRippleReportResult
+                    (ReportSummary 3 2 4 (mkRippleScore (core + api + util)))
+                    [ RippleReportRow (mkPackageName "core-types") (mkRippleScore core) 8 (mkModuleCount 40) 3 5
+                    , RippleReportRow (mkPackageName "api") (mkRippleScore api) 5 (mkModuleCount 20) 2 3
+                    , RippleReportRow (mkPackageName "util") (mkRippleScore util) 3 (mkModuleCount 10) 1 2
+                    ]
 
-        -- | OUTPUT_MODES-SC-012: "WHEN ripple-report --lint --max-ripple-score=500 and all packages score below 500 THEN exit code is 0"
+        -- \| OUTPUT_MODES-SC-012: "WHEN ripple-report --lint --max-ripple-score=500 and all packages score below 500 THEN exit code is 0"
         it "OUTPUT_MODES-SC-012: checkLint returns no violations when all ripple scores are under threshold" $ do
-          let cfg = LintConfig (Just 500) Nothing Nothing Nothing
-              report = mkReport 400 350 120
-          checkLint cfg report `shouldBe` []
+            let cfg = LintConfig (Just 500) Nothing Nothing Nothing
+                report = mkReport 400 350 120
+            checkLint cfg report `shouldBe` []
 
-        -- | OUTPUT_MODES-SC-013: "WHEN ripple-report --lint --max-ripple-score=500 and core-types scores 600 THEN exit code is non-zero and output identifies the violating package"
+        -- \| OUTPUT_MODES-SC-013: "WHEN ripple-report --lint --max-ripple-score=500 and core-types scores 600 THEN exit code is non-zero and output identifies the violating package"
         it "OUTPUT_MODES-SC-013: checkLint returns violating package when ripple score exceeds threshold" $ do
-          let cfg = LintConfig (Just 500) Nothing Nothing Nothing
-              report = mkReport 600 350 120
-          checkLint cfg report `shouldBe`
-            [LintViolation (mkPackageName "core-types") "ripple-score" 600 500]
+            let cfg = LintConfig (Just 500) Nothing Nothing Nothing
+                report = mkReport 600 350 120
+            checkLint cfg report
+                `shouldBe` [LintViolation (mkPackageName "core-types") "ripple-score" 600 500]
 
-        -- | OUTPUT_MODES-SC-014: "WHEN ripple-report --delta --lint --max-increase=10 and maximum increase is 5 THEN exit code is 0"
+        -- \| OUTPUT_MODES-SC-014: "WHEN ripple-report --delta --lint --max-increase=10 and maximum increase is 5 THEN exit code is 0"
         it "OUTPUT_MODES-SC-014: checkLintDelta returns no violations when maximum increase is within threshold" $ do
-          let cfg = LintConfig Nothing Nothing Nothing (Just 10)
-              baseReport = mkReport 300 120 80
-              headReport = mkReport 305 125 89
-          checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
+            let cfg = LintConfig Nothing Nothing Nothing (Just 10)
+                baseReport = mkReport 300 120 80
+                headReport = mkReport 305 125 89
+            checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
 
-        -- | OUTPUT_MODES-SC-015: "WHEN ripple-report --delta --lint --max-increase=10 and core-types increased by 25 THEN exit code is non-zero and output identifies the violating package and delta"
+        -- \| OUTPUT_MODES-SC-015: "WHEN ripple-report --delta --lint --max-increase=10 and core-types increased by 25 THEN exit code is non-zero and output identifies the violating package and delta"
         it "OUTPUT_MODES-SC-015: checkLintDelta returns violation with increase delta when package exceeds max-increase" $ do
-          let cfg = LintConfig Nothing Nothing Nothing (Just 10)
-              baseReport = mkReport 300 120 80
-              headReport = mkReport 325 125 89
-          checkLintDelta cfg (Delta baseReport headReport) `shouldBe`
-            [LintViolation (mkPackageName "core-types") "ripple-score-increase" 25 10]
+            let cfg = LintConfig Nothing Nothing Nothing (Just 10)
+                baseReport = mkReport 300 120 80
+                headReport = mkReport 325 125 89
+            checkLintDelta cfg (Delta baseReport headReport)
+                `shouldBe` [LintViolation (mkPackageName "core-types") "ripple-score-increase" 25 10]
 
-        -- | OUTPUT_MODES-EDGE-002 / OUTPUT_MODES-SC-019: "WHEN --lint is provided without any --max-* threshold THEN parser exits non-zero with an error listing threshold options"
+        -- \| OUTPUT_MODES-EDGE-002 / OUTPUT_MODES-SC-019: "WHEN --lint is provided without any --max-* threshold THEN parser exits non-zero with an error listing threshold options"
         it "OUTPUT_MODES-SC-019: validateLintConfig rejects lint config without any threshold" $
-          validateLintConfig (LintConfig Nothing Nothing Nothing Nothing)
-            `shouldBe` Left LintWithoutThresholds
+            validateLintConfig (LintConfig Nothing Nothing Nothing Nothing)
+                `shouldBe` Left LintWithoutThresholds
 
-        -- | OUTPUT_MODES-FR-006: Anti-hardcode – a non-core-types package (here "api" with
+        -- \| OUTPUT_MODES-FR-006: Anti-hardcode – a non-core-types package (here "api" with
         -- score 550) must be reported when it exceeds the configured threshold.
         -- Verifies checkLint is not special-cased on "core-types".
         -- RED: stub returns [] regardless of which package violates.
         it "OUTPUT_MODES-FR-006: checkLint reports non-core-types violator (api scores 550 > 500)" $ do
-          let cfg    = LintConfig (Just 500) Nothing Nothing Nothing
-              -- "core-types" = 400 (under threshold), "api" = 550 (over), "util" = 120 (under)
-              report = mkReport 400 550 120
-          checkLint cfg report `shouldBe`
-            [LintViolation (mkPackageName "api") "ripple-score" 550 500]
+            let cfg = LintConfig (Just 500) Nothing Nothing Nothing
+                -- "core-types" = 400 (under threshold), "api" = 550 (over), "util" = 120 (under)
+                report = mkReport 400 550 120
+            checkLint cfg report
+                `shouldBe` [LintViolation (mkPackageName "api") "ripple-score" 550 500]
 
-        -- | OUTPUT_MODES-FR-007: Anti-hardcode – a non-core-types package (here "util"
+        -- \| OUTPUT_MODES-FR-007: Anti-hardcode – a non-core-types package (here "util"
         -- increasing by 30 from 80 to 110) must be reported in delta mode.
         -- Verifies checkLintDelta is not special-cased on "core-types".
         -- RED: stub returns [] regardless of which package's delta violates.
         it "OUTPUT_MODES-FR-007: checkLintDelta reports non-core-types violator (util increases 30 > 10)" $ do
-          let cfg        = LintConfig Nothing Nothing Nothing (Just 10)
-              baseReport = mkReport 300 120 80
-              headReport = mkReport 305 125 110   -- util: 80 -> 110, increase = 30
-          checkLintDelta cfg (Delta baseReport headReport) `shouldBe`
-            [LintViolation (mkPackageName "util") "ripple-score-increase" 30 10]
+            let cfg = LintConfig Nothing Nothing Nothing (Just 10)
+                baseReport = mkReport 300 120 80
+                headReport = mkReport 305 125 110 -- util: 80 -> 110, increase = 30
+            checkLintDelta cfg (Delta baseReport headReport)
+                `shouldBe` [LintViolation (mkPackageName "util") "ripple-score-increase" 30 10]
 
-        -- | OUTPUT_MODES-SC-012 / OUTPUT_MODES-FR-006: Strict boundary – a package whose
+        -- \| OUTPUT_MODES-SC-012 / OUTPUT_MODES-FR-006: Strict boundary – a package whose
         -- ripple score exactly equals the threshold must NOT be a violation (">" not ">=").
         -- RED: stub returns [] (accidentally correct in this case), but the boundary test
         -- proves the semantic contract; a naive ">=" implementation would flip SC-012.
         it "OUTPUT_MODES-FR-006: checkLint does NOT report violation when score equals threshold exactly (> not >=)" $ do
-          let cfg    = LintConfig (Just 400) Nothing Nothing Nothing
-              -- "core-types" score is exactly 400, which equals the threshold – not a violation.
-              report = mkReport 400 350 120
-          checkLint cfg report `shouldBe` []
+            let cfg = LintConfig (Just 400) Nothing Nothing Nothing
+                -- "core-types" score is exactly 400, which equals the threshold – not a violation.
+                report = mkReport 400 350 120
+            checkLint cfg report `shouldBe` []
 
-        -- | OUTPUT_MODES-SC-014 / OUTPUT_MODES-FR-007: Strict boundary – a package whose
+        -- \| OUTPUT_MODES-SC-014 / OUTPUT_MODES-FR-007: Strict boundary – a package whose
         -- score increase exactly equals max-increase must NOT be a violation (">" not ">=").
         -- RED: stub returns [] (accidentally correct here), but a naive ">=" implementation
         -- would violate SC-014.
         it "OUTPUT_MODES-FR-007: checkLintDelta does NOT report violation when increase equals max-increase exactly (> not >=)" $ do
-          let cfg        = LintConfig Nothing Nothing Nothing (Just 10)
-              baseReport = mkReport 300 120 80
-              headReport = mkReport 310 125 89    -- core-types: 300 -> 310, increase = exactly 10
-          checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
+            let cfg = LintConfig Nothing Nothing Nothing (Just 10)
+                baseReport = mkReport 300 120 80
+                headReport = mkReport 310 125 89 -- core-types: 300 -> 310, increase = exactly 10
+            checkLintDelta cfg (Delta baseReport headReport) `shouldBe` []
 
     -- -----------------------------------------------------------------------
     -- WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004: renderer wiring – tree collapse
@@ -5852,7 +5853,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- Paths that share the prefix app->api: app->api->middleware->core
             -- and app->api->auth->core (SC-004 fixture)
             pathMAC = [mkPN "app", mkPN "api", mkPN "middleware", mkPN "core"]
-            pathAAC = [mkPN "app", mkPN "api", mkPN "auth",       mkPN "core"]
+            pathAAC = [mkPN "app", mkPN "api", mkPN "auth", mkPN "core"]
 
             -- Delta fixture: base has one path, head adds a second (NEW)
             baseResult =
@@ -5861,7 +5862,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 mkWhyDependsResult (mkPN "app") (mkPN "core") [pathMAC, pathAAC] False 0
             deltaFixture = Delta baseResult headResult
 
-        -- | WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
+        -- \| WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004:
         -- Terminal output for two paths sharing prefix app->api MUST NOT repeat
         -- the full flat path twice. A collapsed tree renders app->api only once.
         -- Stub returns "" – "" does not satisfy the predicate → RED.
@@ -5869,7 +5870,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             let result = renderWhyDependsDeltaTerminal NoColor deltaFixture
              in T.count "app -> api" result `shouldBe` 1
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- Terminal delta output MUST include a NEW marker for the path that
         -- appears in head but not base.
         -- Stub returns "" – does not contain "NEW" → RED.
@@ -5877,7 +5878,7 @@ spec = describe "CabalDepGraph scaffold" $ do
             let result = renderWhyDependsDeltaTerminal NoColor deltaFixture
              in result `shouldSatisfy` T.isInfixOf "NEW"
 
-        -- | WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
+        -- \| WHY_DEPENDS-FR-003 / WHY_DEPENDS-SC-005:
         -- HTML delta output MUST include a NEW marker for the path that appears
         -- in head but not base.
         -- Stub returns "" – does not contain "NEW" → RED.
@@ -5906,7 +5907,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                     False
                     0
 
-        -- | WHY_DEPENDS-FR-002 (non-delta Terminal):
+        -- \| WHY_DEPENDS-FR-002 (non-delta Terminal):
         -- renderWhyDependsTerminal NoColor MUST collapse the shared prefix
         -- "app -> api" so it appears exactly once in the output.
         -- CURRENT BUG: whyDependsPlain renders each full path on a separate
@@ -5917,7 +5918,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 occurrences = length (T.breakOnAll "app -> api" rendered)
              in occurrences `shouldBe` 1
 
-        -- | WHY_DEPENDS-FR-002 (non-delta HTML):
+        -- \| WHY_DEPENDS-FR-002 (non-delta HTML):
         -- renderWhyDependsHtml MUST collapse the shared prefix "app &#8594; api"
         -- so it appears exactly once in the rendered HTML.
         -- CURRENT BUG: renderWhyDependsHtml renders each path as a full <li>

@@ -28,6 +28,7 @@ import CabalDepGraph.Score.Types (
     ReportSummary (..),
     RippleReportResult (..),
     RippleReportRow (..),
+    WhyDependsPath (..),
     WhyDependsResult (..),
     WhyDependsTreeNode (..),
     WhyPathAnnotation (..),
@@ -157,7 +158,10 @@ renderBlastRadiusHtml result =
 
 {- | Render a 'WhyDependsResult' as self-contained HTML markup.
 
-OUTPUT_MODES-FR-004
+Paths sharing a common prefix are collapsed into a tree so that the shared
+prefix appears exactly once (WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004).
+
+OUTPUT_MODES-FR-004 / WHY_DEPENDS-FR-002
 -}
 renderWhyDependsHtml :: WhyDependsResult -> Text
 renderWhyDependsHtml result =
@@ -167,12 +171,16 @@ renderWhyDependsHtml result =
     tgt = unPackageName (wdTarget result)
     title = "Why Depends: " <> src <> " -> " <> tgt
     paths = wdPaths result
-    renderPath path =
-        "<li>"
-            <> T.intercalate
-                " &#8594; "
-                (map (escapeHtml . unPackageName) path)
-            <> "</li>\n"
+    annotated =
+        [ WhyDependsPath ne WhyPathUnchanged
+        | p <- paths
+        , Just ne <- [NE.nonEmpty p]
+        ]
+    treeHtml = case NE.nonEmpty annotated of
+        Nothing -> "<p>No dependency paths found.</p>\n"
+        Just ne ->
+            let tree = collapseWhyDependsPaths ne
+             in "<ul>\n" <> renderNonDeltaTreeHtml tree <> "</ul>\n"
     truncationNotice =
         if wdTruncated result && wdTruncatedCount result > 0
             then
@@ -192,11 +200,7 @@ renderWhyDependsHtml result =
             <> "<h2>Dependency Paths</h2>\n"
             <> if null paths
                 then "<p>No dependency paths found.</p>\n"
-                else
-                    "<ol>\n"
-                        <> T.concat (map renderPath paths)
-                        <> "</ol>\n"
-                        <> truncationNotice
+                else treeHtml <> truncationNotice
 
 {- | Render a 'DepthResult' as self-contained HTML markup.
 
@@ -352,6 +356,45 @@ renderRippleReportHtml result =
 ------------------------------------------------------------------------
 -- Why-depends delta HTML renderer
 ------------------------------------------------------------------------
+
+{- | Render a 'WhyDependsTreeNode' recursively as HTML list items for
+non-delta output (no annotation labels shown).
+
+Internal nodes chain with " &#8594; " inline until a branch point, so
+shared prefixes appear exactly once in the rendered HTML.
+
+WHY_DEPENDS-FR-002 / WHY_DEPENDS-SC-004
+-}
+renderNonDeltaTreeHtml :: WhyDependsTreeNode -> Text
+renderNonDeltaTreeHtml = go ""
+  where
+    go :: Text -> WhyDependsTreeNode -> Text
+    go prefix node =
+        let chainedPkg =
+                if T.null prefix
+                    then escapeHtml (unPackageName (wdtnPackage node))
+                    else prefix <> " &#8594; " <> escapeHtml (unPackageName (wdtnPackage node))
+         in case node of
+                WhyDependsInternal _pkg children ->
+                    case NE.toList children of
+                        [single] ->
+                            -- Single child: continue chaining on the same line.
+                            go chainedPkg single
+                        _ ->
+                            -- Multiple children: flush the chain, then branch.
+                            "<li>"
+                                <> chainedPkg
+                                <> "\n<ul>\n"
+                                <> T.concat (map (go "") (NE.toList children))
+                                <> "</ul>\n</li>\n"
+                WhyDependsTerminalLeaf _pkg _ann ->
+                    "<li>" <> chainedPkg <> "</li>\n"
+                WhyDependsTerminalBranch _pkg _ann children ->
+                    "<li>"
+                        <> chainedPkg
+                        <> "\n<ul>\n"
+                        <> T.concat (map (go "") (NE.toList children))
+                        <> "</ul>\n</li>\n"
 
 {- | Render a delta 'WhyDependsResult' (base vs head) as self-contained HTML
 markup, annotating each path as NEW, REMOVED, or UNCHANGED.
