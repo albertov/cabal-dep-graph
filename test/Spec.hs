@@ -23,10 +23,12 @@ import CabalDepGraph.Output.Html (
  )
 import CabalDepGraph.Output.Json (
     renderBlastRadiusResult,
+    renderDepWeightResult,
     renderDepthResult,
     renderGraphBuildResult,
     renderHubScoreResult,
     renderRippleReportResult,
+    renderRippleScoreResult,
     renderWhyDependsDeltaResult,
     renderWhyDependsResult,
  )
@@ -2062,6 +2064,118 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- RED: safeRunMetric returns "" (or "0") — either way no ABSENT token.
                     any (T.isInfixOf " 0") sha3Lines `shouldBe` False
 
+        -- | EVOLUTION_MODE-FR-005 / EVOLUTION_MODE-SC-008
+        -- When cliOutput=Json, runEvolutionCommand MUST produce a JSON object
+        -- with a "timeSeries" array where each element has "commit" and "date"
+        -- keys and the array length matches the number of commits.
+        -- RED: current impl routes all non-HTML output to renderEvolutionSeries
+        -- (plain text), so the output is NOT valid JSON → decode fails → FAILS.
+        it "EVOLUTION_MODE-FR-005/SC-008 / cabal-graph-9mb.10.4: runEvolutionCommand with Json output produces timeSeries JSON with commit+date per element" $ do
+            -- | EVOLUTION_MODE-FR-005: "evolution output in JSON format SHALL be a JSON object with a timeSeries array" | spec
+            -- | EVOLUTION_MODE-SC-008: "each timeSeries element SHALL include commit SHA and date" | spec
+            let sha1JsonT = "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+                sha2JsonT = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+                rev1Json = mkRev sha1JsonT
+                rev2Json = mkRev sha2JsonT
+                sha1Json = case mkCommitSHA sha1JsonT of
+                    Right s -> s
+                    Left e -> error $ "bad sha1Json: " <> e
+                sha2Json = case mkCommitSHA sha2JsonT of
+                    Right s -> s
+                    Left e -> error $ "bad sha2Json: " <> e
+                ts1Json = UTCTime (fromGregorian 2025 6 1) 0
+                ts2Json = UTCTime (fromGregorian 2025 6 2) 0
+                -- Two minimal packages: json-core (no deps), json-app (depends on json-core)
+                jsonCoreBytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          json-core"
+                            , "version:       0.1.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  build-depends: base >=4.17 && <5"
+                            , "  default-language: GHC2021"
+                            ]
+                jsonAppBytes =
+                    BC8.pack $
+                        unlines
+                            [ "cabal-version: 3.0"
+                            , "name:          json-app"
+                            , "version:       0.1.0.0"
+                            , "build-type:    Simple"
+                            , "library"
+                            , "  build-depends: base >=4.17 && <5, json-core"
+                            , "  default-language: GHC2021"
+                            ]
+                storeJson =
+                    Map.fromList
+                        [ ((rev1Json, "json-core.cabal"), jsonCoreBytes)
+                        , ((rev1Json, "json-app.cabal"), jsonAppBytes)
+                        , ((rev2Json, "json-core.cabal"), jsonCoreBytes)
+                        , ((rev2Json, "json-app.cabal"), jsonAppBytes)
+                        ]
+                rangeJson = EvolutionRange (mkRev "json-from") (mkRev "json-to")
+                ioOpsJson =
+                    GitOps
+                        { listFiles = \rev ->
+                            pure [path | (r, path) <- Map.keys storeJson, r == rev, ".cabal" `isSuffixOf` path]
+                        , readFile = \rev path ->
+                            pure (fromMaybe "" (Map.lookup (rev, path) storeJson))
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base-json")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom rangeJson && to == erTo rangeJson
+                                then pure [(sha1Json, ts1Json), (sha2Json, ts2Json)]
+                                else pure []
+                        }
+                optsJson =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliEvolution = Just rangeJson
+                        , cliDelta = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            resultJson <- runEvolutionCommand ioOpsJson optsJson
+            case resultJson of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right txt -> do
+                    -- RED: renderEvolutionSeries produces plain text (not JSON),
+                    -- so Aeson.decode will return Nothing → shouldNotBe Nothing fails.
+                    let decoded = Aeson.decode (BLC8.pack (T.unpack txt)) :: Maybe Aeson.Value
+                    decoded `shouldNotBe` Nothing
+                    case decoded of
+                        Nothing -> pure () -- already failed above
+                        Just val -> do
+                            -- EVOLUTION_MODE-SC-008: top-level must be an object with "timeSeries"
+                            case val of
+                                Aeson.Object obj -> do
+                                    case KeyMap.lookup "timeSeries" obj of
+                                        Nothing ->
+                                            expectationFailure "missing 'timeSeries' key in JSON output"
+                                        Just (Aeson.Array arr) -> do
+                                            -- Array length must equal number of commits (2)
+                                            length arr `shouldBe` 2
+                                            -- Each element must have "commit" and "date" keys
+                                            forM_ arr $ \elem' ->
+                                                case elem' of
+                                                    Aeson.Object elemObj -> do
+                                                        KeyMap.member "commit" elemObj `shouldBe` True
+                                                        KeyMap.member "date" elemObj `shouldBe` True
+                                                    _ ->
+                                                        expectationFailure $
+                                                            "timeSeries element is not an object: " <> show elem'
+                                        Just other ->
+                                            expectationFailure $
+                                                "expected Array for 'timeSeries' but got: " <> show other
+                                _ ->
+                                    expectationFailure $
+                                        "expected JSON object at top level but got: " <> show val
+                    -- EVOLUTION_MODE-SC-008 negative: output must NOT be plain <sha> <STATE> lines
+                    txt `shouldSatisfy` (not . T.isInfixOf sha1JsonT)
+
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
     -- -----------------------------------------------------------------------
@@ -4047,6 +4161,82 @@ spec = describe "CabalDepGraph scaffold" $ do
                                     "expected Array but got: " <> show other
                             Nothing -> expectationFailure "missing 'rows' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show emptyResult
+
+        -- | DEP_WEIGHT-FR-002: renderDepWeightResult schema
+        -- Keys: package, totalWeight, dependencyCount, breakdown
+        -- breakdown elements: package, modules
+        describe "renderDepWeightResult schema" $ do
+            let dwPkg = mkPackageName "schema-pkg"
+                dwDep = mkPackageName "schema-dep"
+                dwResult = mkDepWeightResult dwPkg [(dwPkg, mkModuleCount 5), (dwDep, mkModuleCount 3)]
+                dwJson = renderDepWeightResult dwResult
+
+            it "DEP_WEIGHT-FR-002 / cabal-graph-9mb.10.4: top-level keys include package, totalWeight, dependencyCount, breakdown" $
+                case dwJson of
+                    Aeson.Object obj -> do
+                        -- | DEP_WEIGHT-FR-002: "dep-weight output SHALL include package, totalWeight, dependencyCount, breakdown" | spec
+                        KeyMap.member "package" obj `shouldBe` True
+                        KeyMap.member "totalWeight" obj `shouldBe` True
+                        KeyMap.member "dependencyCount" obj `shouldBe` True
+                        KeyMap.member "breakdown" obj `shouldBe` True
+                    _ -> expectationFailure $ "expected Object but got: " <> show dwJson
+
+            it "DEP_WEIGHT-FR-002 / cabal-graph-9mb.10.4: breakdown elements have package and modules keys" $
+                case dwJson of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "breakdown" obj of
+                            Just (Aeson.Array arr) ->
+                                forM_ arr $ \elem' ->
+                                    case elem' of
+                                        Aeson.Object elemObj -> do
+                                            KeyMap.member "package" elemObj `shouldBe` True
+                                            KeyMap.member "modules" elemObj `shouldBe` True
+                                        _ ->
+                                            expectationFailure $
+                                                "breakdown element is not an object: " <> show elem'
+                            Just other ->
+                                expectationFailure $
+                                    "expected Array for 'breakdown' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'breakdown' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show dwJson
+
+        -- | RIPPLE_SCORE-FR-002: renderRippleScoreResult schema
+        -- Keys: package, rippleScore, blastRadiusCount, topContributors
+        -- topContributors elements: package, modules
+        describe "renderRippleScoreResult schema" $ do
+            let rsPkg = mkPackageName "ripple-pkg"
+                rsContrib = mkPackageName "ripple-contrib"
+                rsResult = mkRippleScoreResult rsPkg [(rsContrib, mkModuleCount 7)]
+                rsJson = renderRippleScoreResult rsResult
+
+            it "RIPPLE_SCORE-FR-002 / cabal-graph-9mb.10.4: top-level keys include package, rippleScore, blastRadiusCount, topContributors" $
+                case rsJson of
+                    Aeson.Object obj -> do
+                        -- | RIPPLE_SCORE-FR-002: "ripple-score output SHALL include package, rippleScore, blastRadiusCount, topContributors" | spec
+                        KeyMap.member "package" obj `shouldBe` True
+                        KeyMap.member "rippleScore" obj `shouldBe` True
+                        KeyMap.member "blastRadiusCount" obj `shouldBe` True
+                        KeyMap.member "topContributors" obj `shouldBe` True
+                    _ -> expectationFailure $ "expected Object but got: " <> show rsJson
+
+            it "RIPPLE_SCORE-FR-002 / cabal-graph-9mb.10.4: topContributors elements have package and modules keys" $
+                case rsJson of
+                    Aeson.Object obj ->
+                        case KeyMap.lookup "topContributors" obj of
+                            Just (Aeson.Array arr) ->
+                                forM_ arr $ \elem' ->
+                                    case elem' of
+                                        Aeson.Object elemObj -> do
+                                            KeyMap.member "package" elemObj `shouldBe` True
+                                            KeyMap.member "modules" elemObj `shouldBe` True
+                                        _ ->
+                                            expectationFailure $
+                                                "topContributors element is not an object: " <> show elem'
+                            Just other ->
+                                expectationFailure $
+                                    "expected Array for 'topContributors' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'topContributors' key"
+                    _ -> expectationFailure $ "expected Object but got: " <> show rsJson
 
     -- -----------------------------------------------------------------------
     -- Property invariants
@@ -6818,6 +7008,58 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- plain blast-radius JSON (no "CHANGED" key) → FAILS on stub.
                             rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
 
+        -- | DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: tightened schema check —
+        -- blast-radius delta JSON must decode successfully AND contain an explicit
+        -- "status" key with one of the allowed annotation values.
+        -- RED: stub produces plain blast-radius JSON without a "status" key → FAILS.
+        it "DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: blast-radius delta JSON decodes and contains explicit 'status' key with allowed value" $ do
+            -- | DELTA_MODE-FR-005: "delta items SHALL carry an explicit status key" | spec
+            let pkgRootS =
+                    mkPackageInfo
+                        (mkPackageName "root-s")
+                        "root-s.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgDepAS =
+                    mkPackageInfo
+                        (mkPackageName "dep-a-s")
+                        "dep-a-s.cabal"
+                        (Set.fromList [mkPackageName "root-s"])
+                        (mkModuleCount 1)
+                pkgDepBS =
+                    mkPackageInfo
+                        (mkPackageName "dep-b-s")
+                        "dep-b-s.cabal"
+                        (Set.fromList [mkPackageName "root-s"])
+                        (mkModuleCount 1)
+                optsS =
+                    CliOptions
+                        { cliCommand = CmdBlastRadius (mkPackageName "root-s")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+                allowedStatuses = ["CHANGED", "UNCHANGED", "NEW", "REMOVED"] :: [T.Text]
+            case (buildGraph [pkgRootS, pkgDepAS], buildGraph [pkgRootS, pkgDepAS, pkgDepBS]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta optsS baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr -> do
+                            -- Output must be valid JSON
+                            let decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
+                            decoded `shouldNotBe` Nothing
+                            case decoded of
+                                Nothing -> pure () -- already failed above
+                                Just val ->
+                                    -- Must have explicit "status" key with allowed value
+                                    -- RED: stub produces no "status" key in blast-radius JSON → FAILS
+                                    let hasStatusKey = checkStatusKey val allowedStatuses
+                                     in hasStatusKey `shouldBe` True
+
         -- | DELTA_MODE-FR-005 / SC-008: dep-weight delta output includes
         -- REMOVED marker when a package is absent in head but present in base.
         -- STUB: runOnGraphDelta delegates to runOnGraph (head only), producing
@@ -8004,6 +8246,18 @@ pathHasValidEdges g (u : v : rest) =
 -- | Logical implication helper for property assertions.
 implies :: Bool -> Bool -> Bool
 implies p q = not p || q
+
+-- | DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: recursively check whether a JSON
+-- value (or any nested object within arrays) contains an explicit "status" key
+-- whose value is one of the allowed annotation strings.
+checkStatusKey :: Aeson.Value -> [T.Text] -> Bool
+checkStatusKey (Aeson.Object obj) allowed =
+    case KeyMap.lookup "status" obj of
+        Just (Aeson.String s) -> s `elem` allowed
+        _ -> any (`checkStatusKey` allowed) (KeyMap.elems obj)
+checkStatusKey (Aeson.Array arr) allowed =
+    any (`checkStatusKey` allowed) arr
+checkStatusKey _ _ = False
 
 ------------------------------------------------------------------------
 -- Label helpers for sum-type exhaustiveness tests
