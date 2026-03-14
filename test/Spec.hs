@@ -3988,6 +3988,32 @@ spec = describe "CabalDepGraph scaffold" $ do
                         `shouldBe` Just (ExplicitRange (mkRev "main~30") (mkRev "main"))
                 Left _ -> expectationFailure "expected Right"
 
+        -- \| DELTA_MODE-QA-001: --delta=..main → Left InvalidRevision, left side empty.
+        -- parseDeltaValue "..main" splits on ".." to get ("","main"); left empty → error.
+        it "DELTA_MODE-QA-001: --delta=..main rejects with InvalidRevision (left side empty)" $
+            parseCliArgs ["ripple-report", "--delta=..main"]
+                `shouldBe` Left
+                    ( InvalidRevision
+                        (mkRev "..main")
+                        "empty revision on left side of range"
+                    )
+
+        -- \| DELTA_MODE-QA-001: --delta=main.. → Left InvalidRevision, right side empty.
+        -- parseDeltaValue "main.." splits on ".." to get ("main",""); right empty → error.
+        it "DELTA_MODE-QA-001: --delta=main.. rejects with InvalidRevision (right side empty)" $
+            parseCliArgs ["ripple-report", "--delta=main.."]
+                `shouldBe` Left
+                    ( InvalidRevision
+                        (mkRev "main..")
+                        "empty revision on right side of range"
+                    )
+
+        -- \| DELTA_MODE-QA-001: --delta= (empty string value) → Left InvalidRevision.
+        -- parseDeltaValue "" finds no ".." and sees null val → InvalidRevision (mkRev "") "empty revision".
+        it "DELTA_MODE-QA-001: --delta= (empty value) rejects with InvalidRevision empty revision" $
+            parseCliArgs ["ripple-report", "--delta="]
+                `shouldBe` Left (InvalidRevision (mkRev "") "empty revision")
+
         -- \| OUTPUT_MODES-SC-016: --json and --html together are invalid; exact flag payload check.
         -- STUB: returns GitError "TODO", not MutuallyExclusiveFlags → constructor check fails.
         -- Tightened: assert exact conflicting flag names "--json" and "--html" in payload.
@@ -4588,6 +4614,111 @@ spec = describe "CabalDepGraph scaffold" $ do
             -- DELTA_MODE-SC-005 error: result must be Left NoBaseBranch
             resolveDeltaRange ops DefaultDelta
                 `shouldBe` Left NoBaseBranch
+
+        -- \| DELTA_MODE-QA-001: DefaultDelta precedence — when BOTH main AND master
+        -- mergeBase succeed, the main result must win because main is tried first and
+        -- the first Right short-circuits the fallback to master.
+        --
+        -- Mock: mergeBase("main","HEAD")   → Right mainBase
+        --       mergeBase("master","HEAD") → Right masterBase   (must NOT be used)
+        -- Expected: Right (mainBase, "HEAD")
+        it "DELTA_MODE-QA-001: DefaultDelta uses main result when both main and master succeed (main wins)" $ do
+            let mainBase = mkRev "mainsha000"
+                masterBase = mkRev "mastersha0"
+                ops :: GitOps (Either String)
+                ops =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \r1 r2 ->
+                            if r1 == mkRev "main" && r2 == mkRev "HEAD"
+                                then Right mainBase
+                                else
+                                    if r1 == mkRev "master" && r2 == mkRev "HEAD"
+                                        then Right masterBase
+                                        else Left ("unexpected mergeBase: " <> show (r1, r2))
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            -- DELTA_MODE-QA-001: main result must win; must NOT return masterBase
+            resolveDeltaRange ops DefaultDelta
+                `shouldBe` Right (mainBase, mkRev "HEAD")
+
+        -- \| DELTA_MODE-QA-001: Parse+resolve integration — parse ["ripple-report","--delta"]
+        -- to DefaultDelta via CLI, then resolve the parsed DeltaRange through mocked GitOps.
+        -- Verifies the two layers compose correctly end-to-end.
+        it "DELTA_MODE-QA-001: parse --delta then resolve with mocked GitOps (integration)" $ do
+            let cliResult = parseCliArgs ["ripple-report", "--delta"]
+            case cliResult of
+                Left err ->
+                    expectationFailure $ "CLI parse failed: " <> show err
+                Right opts -> do
+                    -- Confirm parsed form is DefaultDelta
+                    cliDelta opts `shouldBe` Just DefaultDelta
+                    let expectedBase = mkRev "integsha9999"
+                        ops :: GitOps (Either String)
+                        ops =
+                            GitOps
+                                { listFiles = \_ -> Right []
+                                , readFile = \_ _ -> Left "not needed"
+                                , mergeBase = \r1 r2 ->
+                                    if r1 == mkRev "main" && r2 == mkRev "HEAD"
+                                        then Right expectedBase
+                                        else Left ("unexpected: " <> show (r1, r2))
+                                , logCabalCommits = \_ _ -> Right []
+                                }
+                    case cliDelta opts of
+                        Nothing -> expectationFailure "expected Just DeltaRange"
+                        Just dr ->
+                            -- DELTA_MODE-QA-001: parsed DefaultDelta resolves to (mergeBase, HEAD)
+                            resolveDeltaRange ops dr
+                                `shouldBe` Right (expectedBase, mkRev "HEAD")
+
+        -- \| DELTA_MODE-QA-001: Table-driven ExplicitRange bypass assertions.
+        -- For every (base, hd) pair:
+        --   (a) resolveDeltaRange returns Right (base, hd) exactly, and
+        --   (b) mergeBase is NOT called (mock returns Left if invoked).
+        describe "DELTA_MODE-QA-001 ExplicitRange bypass (table-driven)" $ do
+            let noMergeOps :: GitOps (Either String)
+                noMergeOps =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \_ _ -> Left "mergeBase must not be called for ExplicitRange"
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            forM_
+                [ ("v1.0.0", "v2.0.0")
+                , ("sha1abc", "sha2def")
+                , ("main~30", "main")
+                ]
+                $ \(b, h) ->
+                    it ("ExplicitRange " <> b <> ".." <> h <> " returns exact pair") $
+                        resolveDeltaRange noMergeOps (ExplicitRange (mkRev (T.pack b)) (mkRev (T.pack h)))
+                            `shouldBe` Right (mkRev (T.pack b), mkRev (T.pack h))
+
+        -- \| DELTA_MODE-QA-001: Table-driven ExplicitBase bypass assertions.
+        -- For every base rev:
+        --   (a) resolveDeltaRange returns Right (base, HEAD), and
+        --   (b) mergeBase is NOT called (mock returns Left if invoked).
+        describe "DELTA_MODE-QA-001 ExplicitBase bypass (table-driven)" $ do
+            let noMergeOps :: GitOps (Either String)
+                noMergeOps =
+                    GitOps
+                        { listFiles = \_ -> Right []
+                        , readFile = \_ _ -> Left "not needed"
+                        , mergeBase = \_ _ -> Left "mergeBase must not be called for ExplicitBase"
+                        , logCabalCommits = \_ _ -> Right []
+                        }
+            forM_
+                [ "v1.5.0"
+                , "deadbeef1234"
+                , "main~5"
+                , "tags/release-2.0"
+                ]
+                $ \b ->
+                    it ("ExplicitBase " <> b <> " returns (base, HEAD)") $
+                        resolveDeltaRange noMergeOps (ExplicitBase (mkRev (T.pack b)))
+                            `shouldBe` Right (mkRev (T.pack b), mkRev "HEAD")
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
