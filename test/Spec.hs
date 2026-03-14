@@ -3977,9 +3977,9 @@ spec = describe "CabalDepGraph scaffold" $ do
                         `shouldBe` Just (ExplicitRange (mkRev "v1.0") (mkRev "v2.0"))
                 Left _ -> expectationFailure "expected Right"
 
-        -- \| DELTA_MODE-SC-005: --delta=main~30..main parses as ExplicitRange form
+        -- \| DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange form
         -- STUB: parseCliArgs always returns Left → fails.
-        it "DELTA_MODE-SC-005: --delta=main~30..main parses as ExplicitRange" $ do
+        it "DELTA_MODE-SC-006: --delta=main~30..main parses as ExplicitRange" $ do
             let result = parseCliArgs ["ripple-report", "--delta=main~30..main"]
             result `shouldSatisfy` isRight
             case result of
