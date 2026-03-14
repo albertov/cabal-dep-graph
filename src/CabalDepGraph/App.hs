@@ -6,7 +6,11 @@ tests can invoke without shelling out to the binary.
 cabal-graph-9mb.4.5 entrypoint implementation.
 -}
 module CabalDepGraph.App (
-    -- * Entrypoints
+    -- * Result-preserving entrypoints (exit code retained)
+    runCliOptionsResult,
+    runCliOptionsInDirResult,
+
+    -- * Text-only wrappers (backward compat)
     runCliOptions,
     runCliOptionsInDir,
 ) where
@@ -31,7 +35,31 @@ import Data.List (isSuffixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import qualified Data.Text as T
+import System.Exit (ExitCode (..))
 import Prelude hiding (readFile)
+
+{- | Run the full CLI pipeline for the given 'CliOptions', returning either
+an 'AppError' or the full 'RunResult' (rendered text plus exit code).
+
+Uses production 'mkGitOps' (process CWD) and the existing 'Runner' dispatch
+paths, preserving exact behaviour parity with the @Main@ executable entry
+point.
+
+cabal-graph-9mb.4.5
+-}
+runCliOptionsResult :: CliOptions -> IO (Either AppError RunResult)
+runCliOptionsResult = runCliOptionsWithOpsResult mkGitOps
+
+{- | Like 'runCliOptionsResult' but runs all git commands inside the given
+directory.
+
+Useful for acceptance helpers that create real git repositories in temp dirs
+without changing the process working directory.
+
+cabal-graph-9mb.4.5
+-}
+runCliOptionsInDirResult :: FilePath -> CliOptions -> IO (Either AppError RunResult)
+runCliOptionsInDirResult dir = runCliOptionsWithOpsResult (mkGitOpsInDir dir)
 
 {- | Run the full CLI pipeline for the given 'CliOptions', returning either
 an 'AppError' or the rendered output 'Text'.
@@ -40,28 +68,36 @@ Uses production 'mkGitOps' (process CWD) and the existing 'Runner' dispatch
 paths, preserving exact behaviour parity with the @Main@ executable entry
 point.
 
+This is a backward-compatible text-only wrapper over 'runCliOptionsResult'.
+
 cabal-graph-9mb.4.5
 -}
 runCliOptions :: CliOptions -> IO (Either AppError Text)
-runCliOptions = runCliOptionsWithOps mkGitOps
+runCliOptions opts = fmap rrOutput <$> runCliOptionsResult opts
 
 {- | Like 'runCliOptions' but runs all git commands inside the given directory.
 
 Useful for acceptance tests that create real git repositories in temp dirs
 without changing the process working directory.
 
+This is a backward-compatible text-only wrapper over 'runCliOptionsInDirResult'.
+
 cabal-graph-9mb.4.5
 -}
 runCliOptionsInDir :: FilePath -> CliOptions -> IO (Either AppError Text)
-runCliOptionsInDir dir = runCliOptionsWithOps (mkGitOpsInDir dir)
+runCliOptionsInDir dir opts = fmap rrOutput <$> runCliOptionsInDirResult dir opts
 
--- | Internal dispatch shared by 'runCliOptions' and 'runCliOptionsInDir'.
-runCliOptionsWithOps :: GitOps IO -> CliOptions -> IO (Either AppError Text)
-runCliOptionsWithOps ops opts =
+-- | Internal dispatch shared by result-preserving entrypoints.
+runCliOptionsWithOpsResult :: GitOps IO -> CliOptions -> IO (Either AppError RunResult)
+runCliOptionsWithOpsResult ops opts =
     case cliCommand opts of
-        CmdHelp -> pure (Right renderHelpText)
+        CmdHelp -> pure (Right (RunResult renderHelpText ExitSuccess))
         _ -> case cliEvolution opts of
-            Just _ -> runEvolutionCommand ops opts
+            Just _ -> do
+                evoResult <- runEvolutionCommand ops opts
+                pure $ case evoResult of
+                    Left err -> Left err
+                    Right txt -> Right (RunResult txt ExitSuccess)
             Nothing -> case cliDelta opts of
                 Just dr -> do
                     revsResult <- resolveDeltaRangeIO ops dr
@@ -77,14 +113,13 @@ runCliOptionsWithOps ops opts =
                                         Left err -> pure (Left err)
                                         Right headGbr ->
                                             pure $
-                                                rrOutput
-                                                    <$> runOnGraphDelta opts (gbrGraph baseGbr) (gbrGraph headGbr)
+                                                runOnGraphDelta opts (gbrGraph baseGbr) (gbrGraph headGbr)
                 Nothing -> do
                     gbrResult <- buildGraphAtRevIO ops (mkRev "HEAD")
                     case gbrResult of
                         Left err -> pure (Left err)
                         Right gbr ->
-                            pure $ rrOutput <$> runOnGraph opts (gbrGraph gbr)
+                            pure $ runOnGraph opts (gbrGraph gbr)
 
 ------------------------------------------------------------------------
 -- Git helpers (mirrors Main.hs)

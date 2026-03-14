@@ -1,17 +1,19 @@
 module Main (main) where
 
-import CabalDepGraph.App (runCliOptions)
+import CabalDepGraph.App (runCliOptionsResult)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs, renderHelpText)
 import CabalDepGraph.Error (printAppErrorAndExit)
+import CabalDepGraph.Runner (RunResult (..))
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import System.Environment (getArgs)
-import System.Exit (exitSuccess)
+import System.Exit (exitSuccess, exitWith)
 
--- | Thin wrapper: parse CLI args, dispatch via 'runCliOptions', and
--- print output or propagate errors as 'ExitFailure'.
+-- | Thin wrapper: parse CLI args, dispatch via 'runCliOptionsResult', and
+-- print output then exit with the result's exit code, or propagate errors
+-- as 'ExitFailure'.
 --
--- All dispatch logic lives in 'CabalDepGraph.App.runCliOptions'.
+-- All dispatch logic lives in 'CabalDepGraph.App.runCliOptionsResult'.
 main :: IO ()
 main = do
     args <- getArgs
@@ -23,7 +25,9 @@ main = do
             putStr (T.unpack renderHelpText)
             exitSuccess
         _ -> do
-            result <- runCliOptions opts
+            result <- runCliOptionsResult opts
             case result of
                 Left err -> printAppErrorAndExit err
-                Right txt -> TIO.putStr txt
+                Right rr -> do
+                    TIO.putStr (rrOutput rr)
+                    exitWith (rrExitCode rr)
