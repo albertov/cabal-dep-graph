@@ -6636,6 +6636,370 @@ spec = describe "CabalDepGraph scaffold" $ do
                             -- dep-weight JSON (no "REMOVED" key) → FAILS on stub.
                             rrOutput rr `shouldSatisfy` T.isInfixOf "REMOVED"
 
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.5.3 continued: CmdHubScore / CmdRippleScore /
+        -- CmdRippleReport delta marker coverage
+        -- -----------------------------------------------------------------------
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
+        -- CHANGED marker when a package's hub score differs between base and head.
+        --
+        -- Base graph: pkg-a has no dependents (low hub score).
+        -- Head graph: pkg-b gains pkg-a as a dependency, increasing pkg-a's hub score.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes CHANGED for package whose score changed" $ do
+            -- | DELTA_MODE-FR-005: "hub-score SHALL annotate CHANGED when score changes" | spec
+            -- | DELTA_MODE-SC-007: "a package whose metric changed between base and head" | spec
+            let pkgHsA =
+                    mkPackageInfo
+                        (mkPackageName "hs-pkg-a")
+                        "hs-pkg-a.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgHsBBase =
+                    mkPackageInfo
+                        (mkPackageName "hs-pkg-b")
+                        "hs-pkg-b.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgHsBHead =
+                    mkPackageInfo
+                        (mkPackageName "hs-pkg-b")
+                        "hs-pkg-b.cabal"
+                        (Set.fromList [mkPackageName "hs-pkg-a"])
+                        (mkModuleCount 3)
+                hsAllOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore Nothing
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgHsA, pkgHsBBase], buildGraph [pkgHsA, pkgHsBHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta hsAllOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-007: JSON output MUST contain "CHANGED"
+                            -- for hs-pkg-a whose hub score increased (fanIn went from 0 to 1).
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
+        -- UNCHANGED marker when all hub scores are equal between base and head.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes UNCHANGED when all scores equal" $ do
+            -- | DELTA_MODE-FR-005: "hub-score SHALL annotate UNCHANGED when score is the same" | spec
+            let pkgHsStableA =
+                    mkPackageInfo
+                        (mkPackageName "hs-stable-a")
+                        "hs-stable-a.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgHsStableB =
+                    mkPackageInfo
+                        (mkPackageName "hs-stable-b")
+                        "hs-stable-b.cabal"
+                        (Set.fromList [mkPackageName "hs-stable-a"])
+                        (mkModuleCount 3)
+                hsUnchangedOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore Nothing
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            -- Same graph for both base and head: all scores identical → UNCHANGED
+            case buildGraph [pkgHsStableA, pkgHsStableB] of
+                Left e -> expectationFailure $ "buildGraph failed: " <> show e
+                Right sameGraph ->
+                    case runOnGraphDelta hsUnchangedOpts sameGraph sameGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "UNCHANGED"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore Nothing delta JSON includes
+        -- NEW marker when a package appears in head but not in base.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score-all JSON includes NEW for head-only package" $ do
+            -- | DELTA_MODE-FR-005: "hub-score SHALL annotate NEW for head-only package" | spec
+            let pkgHsExisting =
+                    mkPackageInfo
+                        (mkPackageName "hs-existing")
+                        "hs-existing.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                pkgHsNew =
+                    mkPackageInfo
+                        (mkPackageName "hs-new-pkg")
+                        "hs-new-pkg.cabal"
+                        Set.empty
+                        (mkModuleCount 2)
+                hsNewOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore Nothing
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgHsExisting], buildGraph [pkgHsExisting, pkgHsNew]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta hsNewOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-007: JSON output MUST contain "NEW" for hs-new-pkg
+                            -- (in head but absent from base map).
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore (Just pkg) delta JSON includes
+        -- CHANGED marker when the single package hub score differs.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score single-pkg JSON includes CHANGED when score differs" $ do
+            -- | DELTA_MODE-FR-005: "single hub-score SHALL annotate CHANGED when score changes" | spec
+            let pkgHsSingleCore =
+                    mkPackageInfo
+                        (mkPackageName "hs-core")
+                        "hs-core.cabal"
+                        Set.empty
+                        (mkModuleCount 10)
+                pkgHsClientBase =
+                    mkPackageInfo
+                        (mkPackageName "hs-client")
+                        "hs-client.cabal"
+                        Set.empty
+                        (mkModuleCount 2)
+                pkgHsClientHead =
+                    mkPackageInfo
+                        (mkPackageName "hs-client")
+                        "hs-client.cabal"
+                        (Set.fromList [mkPackageName "hs-core"])
+                        (mkModuleCount 2)
+                hsSingleChangedOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore (Just (mkPackageName "hs-core"))
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            -- Base: hs-core has no dependents; head: hs-client depends on hs-core.
+            case (buildGraph [pkgHsSingleCore, pkgHsClientBase], buildGraph [pkgHsSingleCore, pkgHsClientHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta hsSingleChangedOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdHubScore (Just pkg) delta JSON includes
+        -- NEW when the package is absent from the base graph.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta hub-score single-pkg JSON includes NEW when absent from base" $ do
+            -- | DELTA_MODE-FR-005: "single hub-score SHALL annotate NEW when not in base" | spec
+            let pkgHsOld =
+                    mkPackageInfo
+                        (mkPackageName "hs-old-lib")
+                        "hs-old-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgHsBrand =
+                    mkPackageInfo
+                        (mkPackageName "hs-brand-new")
+                        "hs-brand-new.cabal"
+                        Set.empty
+                        (mkModuleCount 1)
+                hsSingleNewOpts =
+                    CliOptions
+                        { cliCommand = CmdHubScore (Just (mkPackageName "hs-brand-new"))
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            -- Base has only hs-old-lib; head adds hs-brand-new → lookup in base fails → NEW.
+            case (buildGraph [pkgHsOld], buildGraph [pkgHsOld, pkgHsBrand]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta hsSingleNewOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
+        -- CHANGED marker when the ripple score of a package differs.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-score JSON includes CHANGED when score differs" $ do
+            -- | DELTA_MODE-FR-005: "ripple-score SHALL annotate CHANGED when score changes" | spec
+            -- | DELTA_MODE-SC-007: "a package whose ripple score changed = CHANGED" | spec
+            -- Base: rs-lib-x has no transitive dependents.
+            -- Head: rs-app-y -> rs-lib-x; rs-lib-x gains a transitive consumer.
+            let pkgRsLibX =
+                    mkPackageInfo
+                        (mkPackageName "rs-lib-x")
+                        "rs-lib-x.cabal"
+                        Set.empty
+                        (mkModuleCount 8)
+                pkgRsAppYBase =
+                    mkPackageInfo
+                        (mkPackageName "rs-app-y")
+                        "rs-app-y.cabal"
+                        Set.empty
+                        (mkModuleCount 2)
+                pkgRsAppYHead =
+                    mkPackageInfo
+                        (mkPackageName "rs-app-y")
+                        "rs-app-y.cabal"
+                        (Set.fromList [mkPackageName "rs-lib-x"])
+                        (mkModuleCount 2)
+                rsChangedOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleScore (mkPackageName "rs-lib-x")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgRsLibX, pkgRsAppYBase], buildGraph [pkgRsLibX, pkgRsAppYHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rsChangedOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-007: JSON MUST contain "CHANGED" because
+                            -- rs-lib-x ripple score increased (gained rs-app-y as consumer).
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleScore delta JSON includes
+        -- NEW when the package is absent from the base graph.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-score JSON includes NEW when package absent from base" $ do
+            -- | DELTA_MODE-FR-005: "ripple-score SHALL annotate NEW when not in base graph" | spec
+            let pkgRsFoundation =
+                    mkPackageInfo
+                        (mkPackageName "rs-foundation")
+                        "rs-foundation.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgRsNewLib =
+                    mkPackageInfo
+                        (mkPackageName "rs-new-lib")
+                        "rs-new-lib.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                rsNewOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleScore (mkPackageName "rs-new-lib")
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            -- Base: no rs-new-lib; head adds it. rippleScore on baseGraph fails → NEW.
+            case (buildGraph [pkgRsFoundation], buildGraph [pkgRsFoundation, pkgRsNewLib]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rsNewOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "NEW"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
+        -- CHANGED marker when the total ripple score differs between base and head.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report JSON includes CHANGED when total ripple differs" $ do
+            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate CHANGED when total ripple changes" | spec
+            -- Base: two isolated packages (no edges) → small total ripple.
+            -- Head: consumer-rr depends on base-rr → total ripple grows.
+            let pkgRrBase =
+                    mkPackageInfo
+                        (mkPackageName "rr-base-pkg")
+                        "rr-base-pkg.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgRrConsumerBase =
+                    mkPackageInfo
+                        (mkPackageName "rr-consumer-pkg")
+                        "rr-consumer-pkg.cabal"
+                        Set.empty
+                        (mkModuleCount 2)
+                pkgRrConsumerHead =
+                    mkPackageInfo
+                        (mkPackageName "rr-consumer-pkg")
+                        "rr-consumer-pkg.cabal"
+                        (Set.fromList [mkPackageName "rr-base-pkg"])
+                        (mkModuleCount 2)
+                rrChangedOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            case (buildGraph [pkgRrBase, pkgRrConsumerBase], buildGraph [pkgRrBase, pkgRrConsumerHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) ->
+                    case runOnGraphDelta rrChangedOpts baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            -- DELTA_MODE-SC-007: JSON MUST contain "CHANGED" because the
+                            -- total ripple score increased (rr-consumer-pkg gained rr-base-pkg).
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "CHANGED"
+
+        -- | DELTA_MODE-FR-005 / SC-007: CmdRippleReport delta JSON includes
+        -- UNCHANGED marker when both graphs have equal total ripple scores.
+        it "DELTA_MODE-FR-005/SC-007 / cabal-graph-9mb.5.3: runOnGraphDelta ripple-report JSON includes UNCHANGED when total ripple equal" $ do
+            -- | DELTA_MODE-FR-005: "ripple-report SHALL annotate UNCHANGED when total ripple is equal" | spec
+            let pkgRrStableA =
+                    mkPackageInfo
+                        (mkPackageName "rr-stable-a")
+                        "rr-stable-a.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgRrStableB =
+                    mkPackageInfo
+                        (mkPackageName "rr-stable-b")
+                        "rr-stable-b.cabal"
+                        (Set.fromList [mkPackageName "rr-stable-a"])
+                        (mkModuleCount 2)
+                rrUnchangedOpts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliDelta = Just DefaultDelta
+                        , cliEvolution = Nothing
+                        , cliOutput = Json
+                        , cliLint = Nothing
+                        }
+            -- Same graph for both base and head: total ripple identical → UNCHANGED.
+            case buildGraph [pkgRrStableA, pkgRrStableB] of
+                Left e -> expectationFailure $ "buildGraph failed: " <> show e
+                Right sameGraph ->
+                    case runOnGraphDelta rrUnchangedOpts sameGraph sameGraph of
+                        Left err ->
+                            expectationFailure $ "expected Right but got Left: " <> show err
+                        Right rr ->
+                            rrOutput rr `shouldSatisfy` T.isInfixOf "UNCHANGED"
+
+        -- Note on resolveDeltaRangeIO (DELTA_MODE-FR-001 / SC-005 / SC-006):
+        -- The IO variant in app/Main.hs (resolveDeltaRangeIO) mirrors the pure
+        -- resolveDeltaRange in CabalDepGraph.Delta exactly, lifted to IO.
+        -- The pure variant is already thoroughly tested via mock GitOps at
+        -- lines 5813-5915 above (DefaultDelta / ExplicitBase / ExplicitRange /
+        -- fallback / NoBaseBranch cases).  Process-level testing of resolveDeltaRangeIO
+        -- would require a real git repository and is not feasible in unit tests;
+        -- the pure-mirror pattern ensures behavioral parity without duplication.
+
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 

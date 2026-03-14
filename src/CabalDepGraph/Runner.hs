@@ -18,7 +18,7 @@ module CabalDepGraph.Runner (
     -- * Dispatch
     runOnGraph,
 
-    -- * Delta dispatch (stub — cabal-graph-9mb.5.3)
+    -- * Delta dispatch
     runOnGraphDelta,
 
     -- * Evolution dispatch (stub)
@@ -74,13 +74,15 @@ import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
     DepthResult (..),
-    HubScoreResult,
+    HubScoreResult (..),
     ReportSummary (..),
     RippleReportResult (..),
+    RippleScoreResult (..),
     WhyDependsResult (..),
     mkRippleReportResult,
     mkRippleScore,
     mkWhyDependsResult,
+    unRippleScore,
  )
 import CabalDepGraph.Types (
     AppError (..),
@@ -326,45 +328,110 @@ runOnGraphDelta opts baseGraph headGraph =
                 exitCode = depthLintExitCode (cliLint opts) headResult
             pure (RunResult txt exitCode)
         CmdHubScore Nothing -> do
-            let headResults = hubScores headGraph
+            -- DELTA_MODE-FR-005 / SC-007: compare hub scores between base and head,
+            -- annotating each result as NEW, CHANGED, or UNCHANGED.
+            let baseResults = hubScores baseGraph
+                headResults = hubScores headGraph
+                baseMap = Map.fromList [(hsPackage r, r) | r <- baseResults]
+                annotateHub r =
+                    let ann = case Map.lookup (hsPackage r) baseMap of
+                            Nothing -> New
+                            Just br ->
+                                if hsScore r /= hsScore br then Changed else Unchanged
+                     in (r, ann)
+                annotated = map annotateHub headResults
                 cm = colorModeOf (cliOutput opts)
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (T.unlines (map (renderHubScoreTerminal cm) headResults))
-                            (aesonToText (renderHubScoreListResult headResults))
-                            (T.unlines (map renderHubScoreHtml headResults))
+                            ( T.unlines
+                                [ renderHubScoreTerminal cm r <> " -- delta: " <> annotationMarker ann
+                                | (r, ann) <- annotated
+                                ]
+                            )
+                            ( aesonToText
+                                ( toJSON
+                                    [ object
+                                        [ "package" .= unPackageName (hsPackage r)
+                                        , "score" .= hsScore r
+                                        , "status" .= annotationMarker ann
+                                        ]
+                                    | (r, ann) <- annotated
+                                    ]
+                                )
+                            )
+                            ( T.unlines
+                                [ renderHubScoreHtml r <> "<!-- delta: " <> annotationMarker ann <> " -->"
+                                | (r, ann) <- annotated
+                                ]
+                            )
             pure (RunResult txt ExitSuccess)
         CmdHubScore (Just pkg) -> do
             headResult <- hubScore headGraph pkg
-            let cm = colorModeOf (cliOutput opts)
+            -- DELTA_MODE-FR-005 / SC-007: annotate hub-score as CHANGED/UNCHANGED/NEW.
+            let ann = case hubScore baseGraph pkg of
+                    Left _ -> New
+                    Right baseResult ->
+                        if hsScore headResult /= hsScore baseResult then Changed else Unchanged
+                cm = colorModeOf (cliOutput opts)
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderHubScoreTerminal cm headResult)
-                            (aesonToText (renderHubScoreResult headResult))
-                            (renderHubScoreHtml headResult)
+                            (renderHubScoreTerminal cm headResult <> " -- delta: " <> annotationMarker ann)
+                            ( aesonToText
+                                ( object
+                                    [ "package" .= unPackageName (hsPackage headResult)
+                                    , "score" .= hsScore headResult
+                                    , "status" .= annotationMarker ann
+                                    ]
+                                )
+                            )
+                            (renderHubScoreHtml headResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
             pure (RunResult txt ExitSuccess)
         CmdRippleScore pkg -> do
             headResult <- rippleScore headGraph pkg
-            let cm = colorModeOf (cliOutput opts)
+            -- DELTA_MODE-FR-005 / SC-007: annotate ripple-score as CHANGED/UNCHANGED/NEW.
+            let ann = case rippleScore baseGraph pkg of
+                    Left _ -> New
+                    Right baseResult ->
+                        if rsScore headResult /= rsScore baseResult then Changed else Unchanged
+                cm = colorModeOf (cliOutput opts)
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderRippleScoreTerminal cm headResult)
-                            (aesonToText (renderRippleScoreResult headResult))
-                            (renderRippleScoreHtml headResult)
+                            (renderRippleScoreTerminal cm headResult <> "\n-- delta: " <> annotationMarker ann)
+                            ( aesonToText
+                                ( object
+                                    [ "package" .= unPackageName (rsPackage headResult)
+                                    , "score" .= unRippleScore (rsScore headResult)
+                                    , "status" .= annotationMarker ann
+                                    ]
+                                )
+                            )
+                            (renderRippleScoreHtml headResult <> "<!-- delta: " <> annotationMarker ann <> " -->")
                 exitCode = lintExitCode (cliLint opts) headGraph
             pure (RunResult txt exitCode)
         CmdRippleReport -> do
             let headReport = rippleReport headGraph
+                -- DELTA_MODE-FR-005 / SC-007: annotate ripple-report as CHANGED/UNCHANGED.
+                baseReport = rippleReport baseGraph
+                ann =
+                    if rsTotalRipple (rrSummary headReport) /= rsTotalRipple (rrSummary baseReport)
+                        then Changed
+                        else Unchanged
                 cm = colorModeOf (cliOutput opts)
                 txt =
                     renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderRippleReportTerminal cm headReport)
-                            (aesonToText (renderRippleReportResult headReport))
-                            (renderRippleReportHtml headReport)
+                            (renderRippleReportTerminal cm headReport <> "\n-- delta: " <> annotationMarker ann)
+                            ( aesonToText
+                                ( object
+                                    [ "report" .= renderRippleReportResult headReport
+                                    , "status" .= annotationMarker ann
+                                    ]
+                                )
+                            )
+                            (renderRippleReportHtml headReport <> "<!-- delta: " <> annotationMarker ann <> " -->")
                 exitCode = rippleReportLintExitCode (cliLint opts) (cliDelta opts) headGraph headReport
             pure (RunResult txt exitCode)
         CmdHelp ->

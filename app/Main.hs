@@ -6,8 +6,15 @@ import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs, renderHel
 import CabalDepGraph.Error (printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Graph (buildGraph)
-import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph)
-import CabalDepGraph.Types (AppError (..), PackageInfo, ParseError, Rev, mkRev)
+import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph, runOnGraphDelta)
+import CabalDepGraph.Types (
+    AppError (..),
+    DeltaRange (..),
+    PackageInfo,
+    ParseError,
+    Rev,
+    mkRev,
+ )
 import Control.Exception (SomeException, try)
 import Data.Either (partitionEithers)
 import Data.List (isSuffixOf)
@@ -17,14 +24,13 @@ import Data.Text.IO qualified as TIO
 import System.Environment (getArgs)
 import System.Exit (exitSuccess, exitWith)
 
-{- | Run the build pipeline using the production 'GitOps IO'.
+{- | Build the dependency graph at an explicit revision using the production
+'GitOps IO', converting any exception to 'GitError'.
 
-Mirrors the logic of 'buildGraphAtRev' but in the 'IO' monad,
-converting Shelly exceptions to 'GitError' via 'try'.
+This is the IO-lifted counterpart of 'buildGraphAtRev' in 'CabalDepGraph.Build'.
 -}
-buildGraphAtRevIO :: GitOps IO -> IO (Either AppError GraphBuildResult)
-buildGraphAtRevIO ops = do
-    let rev = mkRev "HEAD"
+buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
+buildGraphAtRevIO ops rev = do
     filesResult <- tryGit (listFiles ops rev)
     case filesResult of
         Left err -> pure (Left err)
@@ -65,6 +71,31 @@ tryGit action = do
 tryAnySomeException :: IO a -> IO (Either SomeException a)
 tryAnySomeException = try
 
+{- | Resolve a 'DeltaRange' to a concrete @(base, head)@ revision pair in IO.
+
+  * 'DefaultDelta'      — calls @mergeBase "main" "HEAD"@ first; falls back
+                          to @"master"@ when that fails; returns 'NoBaseBranch'
+                          when both fail.  (DELTA_MODE-SC-005)
+  * 'ExplicitBase' b    — returns @(b, "HEAD")@ directly.  (DELTA_MODE-SC-005)
+  * 'ExplicitRange' b h — returns @(b, h)@ directly.  (DELTA_MODE-SC-006)
+
+DELTA_MODE-FR-001 / DELTA_MODE-SC-005 / DELTA_MODE-SC-006
+-}
+resolveDeltaRangeIO :: GitOps IO -> DeltaRange -> IO (Either AppError (Rev, Rev))
+resolveDeltaRangeIO ops DefaultDelta = do
+    resMain <- tryGit (mergeBase ops (mkRev "main") (mkRev "HEAD"))
+    case resMain of
+        Right base -> pure (Right (base, mkRev "HEAD"))
+        Left _ -> do
+            resMaster <- tryGit (mergeBase ops (mkRev "master") (mkRev "HEAD"))
+            case resMaster of
+                Right base -> pure (Right (base, mkRev "HEAD"))
+                Left _ -> pure (Left NoBaseBranch)
+resolveDeltaRangeIO _ops (ExplicitBase rev) =
+    pure (Right (rev, mkRev "HEAD"))
+resolveDeltaRangeIO _ops (ExplicitRange base hd) =
+    pure (Right (base, hd))
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -83,13 +114,35 @@ main = do
                     Right txt -> do
                         TIO.putStr txt
                         exitSuccess
-            Nothing -> do
-                gbrResult <- buildGraphAtRevIO mkGitOps
-                gbr <- case gbrResult of
-                    Left err -> printAppErrorAndExit err
-                    Right r -> pure r
-                case runOnGraph opts (gbrGraph gbr) of
-                    Left err -> printAppErrorAndExit err
-                    Right rr -> do
-                        TIO.putStr (rrOutput rr)
-                        exitWith (rrExitCode rr)
+            Nothing -> case cliDelta opts of
+                -- DELTA_MODE-FR-001 / DELTA_MODE-SC-005 / DELTA_MODE-SC-006:
+                -- When --delta is set, resolve base/head revisions, build both
+                -- graphs, and dispatch via runOnGraphDelta for annotated output.
+                Just dr -> do
+                    revsResult <- resolveDeltaRangeIO mkGitOps dr
+                    (baseRev, headRev) <- case revsResult of
+                        Left err -> printAppErrorAndExit err
+                        Right revs -> pure revs
+                    baseGbrResult <- buildGraphAtRevIO mkGitOps baseRev
+                    baseGbr <- case baseGbrResult of
+                        Left err -> printAppErrorAndExit err
+                        Right r -> pure r
+                    headGbrResult <- buildGraphAtRevIO mkGitOps headRev
+                    headGbr <- case headGbrResult of
+                        Left err -> printAppErrorAndExit err
+                        Right r -> pure r
+                    case runOnGraphDelta opts (gbrGraph baseGbr) (gbrGraph headGbr) of
+                        Left err -> printAppErrorAndExit err
+                        Right rr -> do
+                            TIO.putStr (rrOutput rr)
+                            exitWith (rrExitCode rr)
+                Nothing -> do
+                    gbrResult <- buildGraphAtRevIO mkGitOps (mkRev "HEAD")
+                    gbr <- case gbrResult of
+                        Left err -> printAppErrorAndExit err
+                        Right r -> pure r
+                    case runOnGraph opts (gbrGraph gbr) of
+                        Left err -> printAppErrorAndExit err
+                        Right rr -> do
+                            TIO.putStr (rrOutput rr)
+                            exitWith (rrExitCode rr)
