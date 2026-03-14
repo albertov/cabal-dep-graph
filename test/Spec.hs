@@ -5885,6 +5885,50 @@ spec = describe "CabalDepGraph scaffold" $ do
             let result = renderWhyDependsDeltaHtml deltaFixture
              in result `shouldSatisfy` T.isInfixOf "NEW"
 
+    -- -----------------------------------------------------------------------
+    -- cabal-graph-9mb.2.9: WHY_DEPENDS-FR-002 non-delta collapse renderer gap
+    -- -----------------------------------------------------------------------
+    -- These tests verify that the NON-DELTA renderers (Terminal and HTML) also
+    -- collapse shared prefixes when displaying why-depends paths. The current
+    -- implementations repeat full paths verbatim, so both tests must FAIL in RED.
+    describe "cabal-graph-9mb.2.9 WHY_DEPENDS-FR-002: non-delta renderers collapse shared prefix" $ do
+        let mkPN = mkPackageName
+            -- Fixture: two paths sharing prefix "app -> api":
+            --   app -> api -> middleware -> core
+            --   app -> api -> auth -> core
+            sharedPrefixResult =
+                mkWhyDependsResult
+                    (mkPN "app")
+                    (mkPN "core")
+                    [ map mkPN ["app", "api", "middleware", "core"]
+                    , map mkPN ["app", "api", "auth", "core"]
+                    ]
+                    False
+                    0
+
+        -- | WHY_DEPENDS-FR-002 (non-delta Terminal):
+        -- renderWhyDependsTerminal NoColor MUST collapse the shared prefix
+        -- "app -> api" so it appears exactly once in the output.
+        -- CURRENT BUG: whyDependsPlain renders each full path on a separate
+        -- numbered line, producing "app -> api" twice (once per path).
+        -- This test MUST FAIL in RED until the renderer uses collapseWhyDependsPaths.
+        it "cabal-graph-9mb.2.9 Terminal: shared prefix 'app -> api' appears exactly once (NoColor)" $
+            let rendered = renderWhyDependsTerminal NoColor sharedPrefixResult
+                occurrences = length (T.breakOnAll "app -> api" rendered)
+             in occurrences `shouldBe` 1
+
+        -- | WHY_DEPENDS-FR-002 (non-delta HTML):
+        -- renderWhyDependsHtml MUST collapse the shared prefix "app &#8594; api"
+        -- so it appears exactly once in the rendered HTML.
+        -- CURRENT BUG: renderWhyDependsHtml renders each path as a full <li>
+        -- element with T.intercalate " &#8594; ", producing the shared prefix
+        -- "app &#8594; api" twice (once per path).
+        -- This test MUST FAIL in RED until the renderer uses collapseWhyDependsPaths.
+        it "cabal-graph-9mb.2.9 HTML: shared prefix 'app &#8594; api' appears exactly once" $
+            let rendered = renderWhyDependsHtml sharedPrefixResult
+                occurrences = length (T.breakOnAll "app &#8594; api" rendered)
+             in occurrences `shouldBe` 1
+
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
 Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
