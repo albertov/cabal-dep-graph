@@ -59,13 +59,7 @@ data GitOps m = GitOps
 GRAPH_CONSTRUCTION-NFR-001: all git interaction via shelly proc.
 -}
 mkGitOps :: GitOps IO
-mkGitOps =
-    GitOps
-        { listFiles = prodListFiles
-        , readFile = prodReadFile
-        , mergeBase = prodMergeBase
-        , logCabalCommits = prodLogCabalCommits
-        }
+mkGitOps = mkGitOpsWithRunner gitRun
 
 {- | Construct a 'GitOps IO' using a caller-supplied runner for git commands.
 
@@ -73,16 +67,17 @@ The runner receives the list of arguments (without the leading @\"git\"@) and
 returns stdout as 'Text'.  This is the controlled boundary required by
 GRAPH_CONSTRUCTION-NFR-001 and used by tests to spy on invocation shape.
 
-RED stub: ignores the runner and returns empty / default values.
-Real behaviour is implemented in the GREEN phase.
+GRAPH_CONSTRUCTION-NFR-001: all git interaction via controlled boundary.
+GRAPH_CONSTRUCTION-FR-001: listFiles invokes runner with exact ls-tree argv.
+GRAPH_CONSTRUCTION-FR-002: readFile invokes runner with exact show argv.
 -}
 mkGitOpsWithRunner :: ([Text] -> IO Text) -> GitOps IO
-mkGitOpsWithRunner _runner =
+mkGitOpsWithRunner runner =
     GitOps
-        { listFiles = \_rev -> pure []
-        , readFile = \_rev _path -> pure mempty
-        , mergeBase = \rev1 _rev2 -> pure rev1
-        , logCabalCommits = \_from _to -> pure []
+        { listFiles = runnerListFiles runner
+        , readFile = runnerReadFile runner
+        , mergeBase = runnerMergeBase runner
+        , logCabalCommits = runnerLogCabalCommits runner
         }
 
 {- | Run a git command via Shelly, returning trimmed stdout.
@@ -94,11 +89,11 @@ gitRun args = shelly . silently $ run "git" args
 
 {- | GRAPH_CONSTRUCTION-FR-001 + GRAPH_CONSTRUCTION-NFR-001
 
-Runs @git ls-tree -r --name-only \<rev\>@ and returns all file paths.
+Runs @git ls-tree -r --name-only \<rev\>@ and returns all .cabal file paths.
 -}
-prodListFiles :: Rev -> IO [FilePath]
-prodListFiles rev = do
-    out <- gitRun ["ls-tree", "-r", "--name-only", unRev rev]
+runnerListFiles :: ([Text] -> IO Text) -> Rev -> IO [FilePath]
+runnerListFiles runner rev = do
+    out <- runner ["ls-tree", "-r", "--name-only", unRev rev]
     let allFiles = filter (not . T.null) (T.lines out)
     pure $
         filter (".cabal" `isSuffixOf`) $
@@ -110,19 +105,19 @@ prodListFiles rev = do
 Runs @git show \<rev\>:\<path\>@ and returns the file content as 'ByteString'.
 The 'encodeUtf8' mirrors what @readProcess@ + 'BC8.pack' does in the tests.
 -}
-prodReadFile :: Rev -> FilePath -> IO ByteString
-prodReadFile rev path = do
+runnerReadFile :: ([Text] -> IO Text) -> Rev -> FilePath -> IO ByteString
+runnerReadFile runner rev path = do
     let ref = unRev rev <> ":" <> T.pack path
-    out <- gitRun ["show", ref]
+    out <- runner ["show", ref]
     pure (encodeUtf8 out)
 
 {- | GRAPH_CONSTRUCTION-NFR-001
 
 Runs @git merge-base \<rev1\> \<rev2\>@ and returns the result as 'Rev'.
 -}
-prodMergeBase :: Rev -> Rev -> IO Rev
-prodMergeBase rev1 rev2 = do
-    out <- gitRun ["merge-base", unRev rev1, unRev rev2]
+runnerMergeBase :: ([Text] -> IO Text) -> Rev -> Rev -> IO Rev
+runnerMergeBase runner rev1 rev2 = do
+    out <- runner ["merge-base", unRev rev1, unRev rev2]
     pure (mkRev (T.strip out))
 
 {- | GRAPH_CONSTRUCTION-NFR-001
@@ -131,10 +126,10 @@ Runs @git log \<from\>..\<to\> --pretty=format:\"%H %aI\" -- *.cabal@
 and parses each line into a @(CommitSHA, UTCTime)@ pair, skipping
 malformed lines.
 -}
-prodLogCabalCommits :: Rev -> Rev -> IO [(CommitSHA, UTCTime)]
-prodLogCabalCommits from to = do
+runnerLogCabalCommits :: ([Text] -> IO Text) -> Rev -> Rev -> IO [(CommitSHA, UTCTime)]
+runnerLogCabalCommits runner from to = do
     let range = unRev from <> ".." <> unRev to
-    out <- gitRun ["log", range, "--pretty=format:%H %aI", "--", "*.cabal"]
+    out <- runner ["log", range, "--pretty=format:%H %aI", "--", "*.cabal"]
     let ls = filter (not . T.null) (T.lines out)
     pure (concatMap parseLine ls)
   where
