@@ -100,7 +100,7 @@ import CabalDepGraph.Types (
     unRev,
  )
 import Control.Exception (SomeException, bracket, catch, evaluate, try)
-import Control.Monad (forM_, void)
+import Control.Monad (forM, forM_, void)
 import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -2158,19 +2158,47 @@ spec = describe "CabalDepGraph scaffold" $ do
                                         Just (Aeson.Array arr) -> do
                                             -- Array length must equal number of commits (2)
                                             length arr `shouldBe` 2
-                                            -- Each element must have "commit" and "date" keys,
-                                            -- AND at least one numeric metric field beyond commit/date.
-                                            -- EVOLUTION_MODE-SC-008: metric payload (e.g. depCount,
-                                            -- rippleScore, moduleCount) must be a JSON Number.
+                                            -- EVOLUTION_MODE-SC-008: collect commit values and assert fixture SHAs
                                             -- RED: plain-text renderer produces no JSON at all →
                                             -- decode returns Nothing → test fails before here.
+                                            commitVals <- forM arr $ \elem' ->
+                                                case elem' of
+                                                    Aeson.Object elemObj -> do
+                                                        -- commit key must exist and be a String matching a fixture SHA
+                                                        case KeyMap.lookup "commit" elemObj of
+                                                            Just (Aeson.String commitVal) -> do
+                                                                commitVal `shouldSatisfy` (`elem` [sha1JsonT, sha2JsonT])
+                                                                pure commitVal
+                                                            Just other ->
+                                                                expectationFailure
+                                                                    ("expected String for 'commit' but got: " <> show other)
+                                                                    >> pure ""
+                                                            Nothing ->
+                                                                expectationFailure "timeSeries element missing 'commit' key"
+                                                                    >> pure ""
+                                                    _ ->
+                                                        expectationFailure
+                                                            ("timeSeries element is not an object: " <> show elem')
+                                                            >> pure ""
+                                            -- The set of commit values must equal both fixture SHAs exactly
+                                            Set.fromList (foldr (:) [] commitVals) `shouldBe` Set.fromList [sha1JsonT, sha2JsonT]
+                                            -- date must be a String in every element
+                                            forM_ arr $ \elem' ->
+                                                case elem' of
+                                                    Aeson.Object elemObj ->
+                                                        case KeyMap.lookup "date" elemObj of
+                                                            Just (Aeson.String _) -> pure ()
+                                                            Just other ->
+                                                                expectationFailure $
+                                                                    "expected String for 'date' but got: " <> show other
+                                                            Nothing ->
+                                                                expectationFailure "timeSeries element missing 'date' key"
+                                                    _ -> pure () -- already caught above
+                                            -- Assert at least one metric key (not "commit" or "date")
+                                            -- carries a Number value.
                                             forM_ arr $ \elem' ->
                                                 case elem' of
                                                     Aeson.Object elemObj -> do
-                                                        KeyMap.member "commit" elemObj `shouldBe` True
-                                                        KeyMap.member "date" elemObj `shouldBe` True
-                                                        -- Assert at least one metric key (not "commit" or "date")
-                                                        -- carries a Number value.
                                                         let metricEntries =
                                                                 [ (k, v)
                                                                 | (k, v) <- KeyMap.toList elemObj
@@ -4201,9 +4229,20 @@ spec = describe "CabalDepGraph scaffold" $ do
                         KeyMap.member "totalWeight" obj `shouldBe` True
                         KeyMap.member "dependencyCount" obj `shouldBe` True
                         KeyMap.member "breakdown" obj `shouldBe` True
+                        -- totalWeight = 5+3 = 8 (numeric value assertion)
+                        -- RED: stub may omit correct numeric values → FAILS
+                        case KeyMap.lookup "totalWeight" obj of
+                            Just (Aeson.Number n) -> n `shouldBe` 8
+                            Just other -> expectationFailure $ "expected Number for 'totalWeight' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'totalWeight' key"
+                        -- dependencyCount = 2 (dwPkg + dwDep)
+                        case KeyMap.lookup "dependencyCount" obj of
+                            Just (Aeson.Number n) -> n `shouldBe` 2
+                            Just other -> expectationFailure $ "expected Number for 'dependencyCount' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'dependencyCount' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show dwJson
 
-            it "DEP_WEIGHT-FR-002 / cabal-graph-9mb.10.4: breakdown elements have package and modules keys" $
+            it "DEP_WEIGHT-FR-002 / cabal-graph-9mb.10.4: breakdown elements have package String and modules Number" $
                 case dwJson of
                     Aeson.Object obj ->
                         case KeyMap.lookup "breakdown" obj of
@@ -4211,8 +4250,16 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 forM_ arr $ \elem' ->
                                     case elem' of
                                         Aeson.Object elemObj -> do
-                                            KeyMap.member "package" elemObj `shouldBe` True
-                                            KeyMap.member "modules" elemObj `shouldBe` True
+                                            -- package must be a String
+                                            case KeyMap.lookup "package" elemObj of
+                                                Just (Aeson.String _) -> pure ()
+                                                Just other -> expectationFailure $ "expected String for 'package' but got: " <> show other
+                                                Nothing -> expectationFailure "breakdown element missing 'package' key"
+                                            -- modules must be a Number
+                                            case KeyMap.lookup "modules" elemObj of
+                                                Just (Aeson.Number _) -> pure ()
+                                                Just other -> expectationFailure $ "expected Number for 'modules' but got: " <> show other
+                                                Nothing -> expectationFailure "breakdown element missing 'modules' key"
                                         _ ->
                                             expectationFailure $
                                                 "breakdown element is not an object: " <> show elem'
@@ -4239,9 +4286,20 @@ spec = describe "CabalDepGraph scaffold" $ do
                         KeyMap.member "rippleScore" obj `shouldBe` True
                         KeyMap.member "blastRadiusCount" obj `shouldBe` True
                         KeyMap.member "topContributors" obj `shouldBe` True
+                        -- rippleScore = 7 (rsContrib has 7 modules)
+                        -- RED: stub may produce wrong or missing numeric value → FAILS
+                        case KeyMap.lookup "rippleScore" obj of
+                            Just (Aeson.Number n) -> n `shouldBe` 7
+                            Just other -> expectationFailure $ "expected Number for 'rippleScore' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'rippleScore' key"
+                        -- blastRadiusCount = 1 (one contributor: rsContrib)
+                        case KeyMap.lookup "blastRadiusCount" obj of
+                            Just (Aeson.Number n) -> n `shouldBe` 1
+                            Just other -> expectationFailure $ "expected Number for 'blastRadiusCount' but got: " <> show other
+                            Nothing -> expectationFailure "missing 'blastRadiusCount' key"
                     _ -> expectationFailure $ "expected Object but got: " <> show rsJson
 
-            it "RIPPLE_SCORE-FR-002 / cabal-graph-9mb.10.4: topContributors elements have package and modules keys" $
+            it "RIPPLE_SCORE-FR-002 / cabal-graph-9mb.10.4: topContributors elements have package String and modules Number" $
                 case rsJson of
                     Aeson.Object obj ->
                         case KeyMap.lookup "topContributors" obj of
@@ -4249,8 +4307,16 @@ spec = describe "CabalDepGraph scaffold" $ do
                                 forM_ arr $ \elem' ->
                                     case elem' of
                                         Aeson.Object elemObj -> do
-                                            KeyMap.member "package" elemObj `shouldBe` True
-                                            KeyMap.member "modules" elemObj `shouldBe` True
+                                            -- package must be a String
+                                            case KeyMap.lookup "package" elemObj of
+                                                Just (Aeson.String _) -> pure ()
+                                                Just other -> expectationFailure $ "expected String for 'package' but got: " <> show other
+                                                Nothing -> expectationFailure "topContributors element missing 'package' key"
+                                            -- modules must be a Number
+                                            case KeyMap.lookup "modules" elemObj of
+                                                Just (Aeson.Number _) -> pure ()
+                                                Just other -> expectationFailure $ "expected Number for 'modules' but got: " <> show other
+                                                Nothing -> expectationFailure "topContributors element missing 'modules' key"
                                         _ ->
                                             expectationFailure $
                                                 "topContributors element is not an object: " <> show elem'
@@ -7068,19 +7134,49 @@ spec = describe "CabalDepGraph scaffold" $ do
                 (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
                 (Right baseGraph, Right headGraph) ->
                     case runOnGraphDelta optsS baseGraph headGraph of
-                        Left err ->
-                            expectationFailure $ "expected Right but got Left: " <> show err
-                        Right rr -> do
-                            -- Output must be valid JSON
-                            let decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
-                            decoded `shouldNotBe` Nothing
-                            case decoded of
-                                Nothing -> pure () -- already failed above
-                                Just val ->
-                                    -- Must have explicit "status" key with allowed value
-                                    -- RED: stub produces no "status" key in blast-radius JSON → FAILS
-                                    let hasStatusKey = checkStatusKey val allowedStatuses
-                                     in hasStatusKey `shouldBe` True
+                          Left err ->
+                              expectationFailure $ "expected Right but got Left: " <> show err
+                          Right rr -> do
+                              -- Output must be valid JSON
+                              let decoded = Aeson.decode (BLC8.pack (T.unpack (rrOutput rr))) :: Maybe Aeson.Value
+                              decoded `shouldNotBe` Nothing
+                              case decoded of
+                                  Nothing -> pure () -- already failed above
+                                  Just val ->
+                                      -- Must have explicit "status" key with allowed value
+                                      -- RED: stub produces no "status" key in blast-radius JSON → FAILS
+                                      -- Per-item: every JSON object (or nested array item) must carry
+                                      -- an explicit "status" key with one of the allowed values.
+                                      case val of
+                                          Aeson.Object obj ->
+                                              case KeyMap.lookup "status" obj of
+                                                  Just (Aeson.String s) ->
+                                                      s `shouldSatisfy` (`elem` allowedStatuses)
+                                                  Just other ->
+                                                      expectationFailure $
+                                                          "expected String for 'status' but got: " <> show other
+                                                  Nothing ->
+                                                      expectationFailure
+                                                          "blast-radius delta JSON missing top-level 'status' key"
+                                          Aeson.Array arr ->
+                                              forM_ arr $ \item ->
+                                                  case item of
+                                                      Aeson.Object itemObj ->
+                                                          case KeyMap.lookup "status" itemObj of
+                                                              Just (Aeson.String s) ->
+                                                                  s `shouldSatisfy` (`elem` allowedStatuses)
+                                                              Just other ->
+                                                                  expectationFailure $
+                                                                      "expected String for 'status' but got: " <> show other
+                                                              Nothing ->
+                                                                  expectationFailure
+                                                                      "blast-radius delta JSON array item missing 'status' key"
+                                                      _ ->
+                                                          expectationFailure $
+                                                              "expected Object in array but got: " <> show item
+                                          _ ->
+                                              expectationFailure $
+                                                  "expected Object or Array at top level but got: " <> show val
 
         -- | DELTA_MODE-FR-005 / SC-008: dep-weight delta output includes
         -- REMOVED marker when a package is absent in head but present in base.
@@ -8268,18 +8364,6 @@ pathHasValidEdges g (u : v : rest) =
 -- | Logical implication helper for property assertions.
 implies :: Bool -> Bool -> Bool
 implies p q = not p || q
-
--- | DELTA_MODE-FR-005 / cabal-graph-9mb.10.4: recursively check whether a JSON
--- value (or any nested object within arrays) contains an explicit "status" key
--- whose value is one of the allowed annotation strings.
-checkStatusKey :: Aeson.Value -> [T.Text] -> Bool
-checkStatusKey (Aeson.Object obj) allowed =
-    case KeyMap.lookup "status" obj of
-        Just (Aeson.String s) -> s `elem` allowed
-        _ -> any (`checkStatusKey` allowed) (KeyMap.elems obj)
-checkStatusKey (Aeson.Array arr) allowed =
-    any (`checkStatusKey` allowed) arr
-checkStatusKey _ _ = False
 
 ------------------------------------------------------------------------
 -- Label helpers for sum-type exhaustiveness tests

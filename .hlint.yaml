@@ -5,3 +5,8 @@
     # The functor-law tests in test/Spec.hs intentionally write `fmap id` and
     # `fmap g . fmap f` to make the laws explicit and verifiable at runtime.
     # Suppressing the hint preserves pedagogical intent without changing behaviour.
+- ignore:
+    name: "Use lambda-case"
+    within: "Main"
+    # Test/Spec.hs does not enable LambdaCase; explicit \elem' -> case elem' of
+    # patterns are clearer without the extension.
