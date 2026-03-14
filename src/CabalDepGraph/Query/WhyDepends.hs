@@ -22,7 +22,7 @@ import Data.List (foldl', sortBy)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import qualified Data.Set as Set
 
 {- | Maximum number of paths to return from 'whyDepends'.
@@ -124,8 +124,11 @@ findPathsLimited fwdMap start goal cap =
          in map (current :) subPaths
 
 {- | Count the exact total number of simple paths from @start@ to @goal@,
-without any cap. Performs a full DFS traversal so the result is always the
-true total count.
+without any cap. Applies relevance pruning (nodes reachable from @start@ that
+can reach @goal@), then uses dynamic-programming on the DAG if the relevant
+subgraph is acyclic, or falls back to simple-path DFS with visited-set
+semantics when cycles are present. Counts internally in @Integer@ and
+saturates to @Int@ at the boundary to avoid overflow.
 
 WHY_DEPENDS-EDGE-003 / WHY_DEPENDS-SC-008
 -}
@@ -135,33 +138,161 @@ countPathsExact ::
     PackageName ->
     Int
 countPathsExact fwdMap start goal =
+    -- Saturate Integer count to Int
+    saturate (countInteger fwdMap start goal)
+  where
+    saturate :: Integer -> Int
+    saturate n
+        | n >= fromIntegral (maxBound :: Int) = maxBound
+        | otherwise = fromIntegral n
+
+countInteger ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    PackageName ->
+    PackageName ->
+    Integer
+countInteger fwdMap start goal =
+    let -- Step 1: relevance pruning
+        reachableFromStart = reachableSet fwdMap start
+        -- Build reverse graph restricted to reachable-from-start nodes
+        revMap = buildReverse fwdMap reachableFromStart
+        canReachGoal = reachableSet revMap goal
+        -- Relevant subgraph: nodes reachable from start AND can reach goal
+        relevant = Set.intersection reachableFromStart canReachGoal
+        -- Restrict fwdMap to relevant nodes only
+        subMap =
+            Map.mapWithKey
+                (\_ vs -> Set.filter (`Set.member` relevant) vs)
+                (Map.filterWithKey (\k _ -> Set.member k relevant) fwdMap)
+     in if Set.null relevant
+            then 0
+            else case topoOrder subMap relevant of
+                Just order ->
+                    -- Acyclic: DP in reverse topological order
+                    dpCount subMap order start goal
+                Nothing ->
+                    -- Cyclic: fall back to simple-path DFS
+                    dfsCount subMap start goal
+
+{- | BFS/DFS reachability from a source in fwdMap (deterministic). -}
+reachableSet ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    PackageName ->
+    Set.Set PackageName
+reachableSet fwdMap src = go (Set.singleton src) [src]
+  where
+    go visited [] = visited
+    go visited (n : queue) =
+        let nbrs = Set.toAscList (fromMaybe Set.empty (Map.lookup n fwdMap))
+            newNbrs = filter (`Set.notMember` visited) nbrs
+            visited' = foldl' (flip Set.insert) visited newNbrs
+         in go visited' (queue <> newNbrs)
+
+{- | Build a reverse adjacency map restricted to a node set. -}
+buildReverse ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    Set.Set PackageName ->
+    Map.Map PackageName (Set.Set PackageName)
+buildReverse fwdMap nodes =
+    foldl' addEdges Map.empty (Set.toList nodes)
+  where
+    addEdges revMap src =
+        let succs = Set.toList (fromMaybe Set.empty (Map.lookup src fwdMap))
+            relevantSuccs = filter (`Set.member` nodes) succs
+         in foldl' (\m dst -> Map.insertWith Set.union dst (Set.singleton src) m) revMap relevantSuccs
+
+{- | Attempt a topological sort (Kahn's algorithm) of the subgraph.
+Returns @Just order@ if acyclic, @Nothing@ if a cycle is detected.
+Order is deterministic (lexicographic tie-break via Set.toAscList). -}
+topoOrder ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    Set.Set PackageName ->
+    Maybe [PackageName]
+topoOrder subMap nodes =
+    let -- Compute in-degree for each node in the subgraph
+        inDeg =
+            foldl'
+                ( \acc n ->
+                    let succs = fromMaybe Set.empty (Map.lookup n subMap)
+                     in Set.foldl'
+                            (\a s -> Map.insertWith (+) s (1 :: Int) a)
+                            acc
+                            succs
+                )
+                (Map.fromSet (const 0) nodes)
+                nodes
+        -- Initial queue: zero in-degree nodes, sorted for determinism
+        zeroIn = Set.fromList [n | (n, d) <- Map.toAscList inDeg, d == 0]
+     in kahn inDeg zeroIn []
+  where
+    kahn _ queue acc | Set.null queue = Just (reverse acc)
+    kahn inDeg queue acc =
+        -- Pick smallest node for determinism
+        let (n, queue') = Set.deleteFindMin queue
+            succs = Set.toAscList (fromMaybe Set.empty (Map.lookup n subMap))
+            (inDeg', queue'') =
+                foldl'
+                    ( \(deg, q) s ->
+                        let d' = fromMaybe 0 (Map.lookup s deg) - 1
+                            deg' = Map.insert s d' deg
+                            q' = if d' == 0 then Set.insert s q else q
+                         in (deg', q')
+                    )
+                    (inDeg, queue')
+                    succs
+            acc' = n : acc
+         in kahn inDeg' queue'' acc'
+
+{- | Dynamic-programming path count on a DAG. Processes nodes in topological
+order; @dp[n]@ = number of simple paths from @n@ to @goal@ in subgraph. -}
+dpCount ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    [PackageName] ->
+    PackageName ->
+    PackageName ->
+    Integer
+dpCount subMap order start goal =
+    -- Process in reverse topological order to fill dp bottom-up
+    let revOrder = reverse order
+        dp0 = Map.fromSet (const (0 :: Integer)) (Set.fromList order)
+        -- goal contributes 1 to itself (base case)
+        dpInit = Map.insert goal 1 dp0
+        dpFinal =
+            foldl'
+                ( \dp n ->
+                    if n == goal
+                        then dp -- base case already set
+                        else
+                            let succs = Set.toAscList (fromMaybe Set.empty (Map.lookup n subMap))
+                                total = foldl' (\acc s -> acc + fromMaybe 0 (Map.lookup s dp)) 0 succs
+                             in Map.insert n total dp
+                )
+                dpInit
+                revOrder
+     in fromMaybe 0 (Map.lookup start dpFinal)
+
+{- | Simple-path DFS count (fallback for cyclic subgraphs). -}
+dfsCount ::
+    Map.Map PackageName (Set.Set PackageName) ->
+    PackageName ->
+    PackageName ->
+    Integer
+dfsCount subMap start goal =
     go (Set.singleton start) start
   where
-    go :: Set.Set PackageName -> PackageName -> Int
+    go :: Set.Set PackageName -> PackageName -> Integer
     go visited current =
-        let neighbours = maybe [] Set.toList (Map.lookup current fwdMap)
+        let neighbours = Set.toAscList (fromMaybe Set.empty (Map.lookup current subMap))
             unvisited = filter (`Set.notMember` visited) neighbours
-         in foldl' (stepFold visited current) 0 unvisited
+         in foldl' (stepFold visited) 0 unvisited
 
-    stepFold ::
-        Set.Set PackageName ->
-        PackageName ->
-        Int ->
-        PackageName ->
-        Int
-    stepFold visited current acc neighbour =
-        acc + step visited current neighbour
+    stepFold :: Set.Set PackageName -> Integer -> PackageName -> Integer
+    stepFold visited acc neighbour = acc + step visited neighbour
 
-    step ::
-        Set.Set PackageName ->
-        PackageName ->
-        PackageName ->
-        Int
-    step _ _ neighbour
-        | neighbour == goal = 1
-    step visited _ neighbour =
-        let visited' = Set.insert neighbour visited
-         in go visited' neighbour
+    step :: Set.Set PackageName -> PackageName -> Integer
+    step _ neighbour | neighbour == goal = 1
+    step visited neighbour =
+        go (Set.insert neighbour visited) neighbour
 
 ------------------------------------------------------------------------
 -- Trie (internal helper for tree-collapse)
