@@ -10,15 +10,20 @@ import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph)
 import CabalDepGraph.Types (
     AppError (GitError),
+    CommitSHA,
     EvolutionPoint (..),
     EvolutionRange (..),
     Rev,
     mkRev,
     unCommitSHA,
  )
+import Control.Exception (SomeException, try)
 import Data.Bifunctor (first)
+import Data.Text (Text)
 import qualified Data.Text as T
-import System.IO (Handle)
+import qualified Data.Text.IO as TIO
+import Data.Time.Clock (UTCTime)
+import System.IO (Handle, hFlush)
 
 {- | EVOLUTION_MODE-FR-002 / EVOLUTION_MODE-FR-003
 
@@ -53,8 +58,9 @@ IO variant of 'withEvolution': evaluates a metric at each cabal-touching commit
 in the given range.  When the range contains more than 10 commits, emits
 progress lines to the supplied 'Handle' (typically stderr).
 
-STUB: returns 'Right []' and emits no output.  Real implementation required for
-SC-003 (evolution-series output) and SC-011/SC-012 (progress gating).
+Returns 'Left (GitError ...)' if 'logCabalCommits' throws, or if any
+per-revision metric call returns 'Left'.  On first metric error, aborts
+and returns that error.
 -}
 withEvolutionIO ::
     Handle ->
@@ -62,4 +68,64 @@ withEvolutionIO ::
     EvolutionRange ->
     (Rev -> IO (Either AppError a)) ->
     IO (Either AppError [EvolutionPoint a])
-withEvolutionIO _h _ops _range _f = pure (Right [])
+withEvolutionIO h ops range f = do
+    commitsResult <- tryGitIO (logCabalCommits ops (erFrom range) (erTo range))
+    case commitsResult of
+        Left err -> pure (Left err)
+        Right commits -> do
+            let total = length commits
+                emitProgress = total > 10
+            buildPoints h emitProgress total commits f
+
+-- | Build a list of 'EvolutionPoint' values, emitting progress when requested.
+buildPoints ::
+    Handle ->
+    Bool ->
+    Int ->
+    [(CommitSHA, UTCTime)] ->
+    (Rev -> IO (Either AppError a)) ->
+    IO (Either AppError [EvolutionPoint a])
+buildPoints h emitProgress total commits f =
+    go 0 commits []
+  where
+    go _ [] acc = pure (Right (reverse acc))
+    go idx ((sha, ts) : rest) acc = do
+        let rev = mkRev (unCommitSHA sha)
+            current = idx + 1
+        metricResult <- f rev
+        case metricResult of
+            Left err -> pure (Left err)
+            Right value -> do
+                let pt = EvolutionPoint sha ts value
+                when emitProgress $
+                    emitProgressLine h current total (unCommitSHA sha)
+                go current rest (pt : acc)
+
+-- | Emit a single progress line to the given handle.
+emitProgressLine :: Handle -> Int -> Int -> Text -> IO ()
+emitProgressLine h current total sha = do
+    TIO.hPutStrLn h (progressMsg current total sha)
+    hFlush h
+
+-- | Format a progress message containing the \"progress\" token.
+progressMsg :: Int -> Int -> Text -> Text
+progressMsg current total sha =
+    "progress " <> T.pack (show current) <> "/" <> T.pack (show total)
+        <> " "
+        <> sha
+
+-- | Run an IO git action, converting any exception to 'GitError'.
+tryGitIO :: IO a -> IO (Either AppError a)
+tryGitIO action = do
+    res <- tryAnySomeException action
+    pure $ case res of
+        Left ex -> Left (GitError (T.pack (show ex)))
+        Right v -> Right v
+
+tryAnySomeException :: IO a -> IO (Either SomeException a)
+tryAnySomeException = try
+
+-- | 'when' lifted into 'IO'.
+when :: Bool -> IO () -> IO ()
+when True action = action
+when False _ = pure ()

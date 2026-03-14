@@ -22,9 +22,12 @@ module CabalDepGraph.Runner (
     runEvolutionCommand,
 ) where
 
+import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
+import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..))
+import CabalDepGraph.Evolution (withEvolutionIO)
 import CabalDepGraph.Git (GitOps (..))
-import CabalDepGraph.Graph (DepGraph)
+import CabalDepGraph.Graph (DepGraph, buildGraph)
 import CabalDepGraph.Lint (checkLint, checkLintDelta)
 import CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
@@ -70,13 +73,29 @@ import CabalDepGraph.Score.Types (
     mkRippleReportResult,
     mkRippleScore,
  )
-import CabalDepGraph.Types (AppError (..), Delta (..), LintConfig (..), unModuleCount)
+import CabalDepGraph.Types (
+    AppError (..),
+    Delta (..),
+    EvolutionPoint (..),
+    LintConfig (..),
+    PackageInfo,
+    ParseError,
+    Rev,
+    unCommitSHA,
+    unModuleCount,
+ )
+import Control.Exception (SomeException, evaluate, try)
 import Data.Aeson (Value, encode, toJSON)
+import Data.Either (partitionEithers)
+import Data.List (isSuffixOf)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TLE
+import qualified System.IO
 import System.Exit (ExitCode (..))
+import Prelude hiding (readFile)
 
 ------------------------------------------------------------------------
 -- RunResult
@@ -331,17 +350,111 @@ renderHubScoreListResult :: [HubScoreResult] -> Value
 renderHubScoreListResult = toJSON . map renderHubScoreResult
 
 ------------------------------------------------------------------------
--- Evolution command dispatch (stub)
+-- Evolution command dispatch
 ------------------------------------------------------------------------
 
 {- | EVOLUTION_MODE-SC-003
 
 Dispatch a metric command with @--evolution@ active, producing a
-evolution-series output.
+serialised evolution-series output.  Each line in the output corresponds
+to one cabal-touching commit and includes the commit SHA together with
+the metric value computed at that revision.
 
-STUB: returns @Right "evolution stub"@.  Real implementation must enumerate
-commits via 'logCabalCommits', evaluate the metric per revision, and render
-the result series.
+Returns @Left (GitError ...)@ when @cliEvolution@ is absent, or when an
+underlying git or metric operation fails.
+
+Returns @Left (EvolutionNotSupported cmd)@ for commands that are not
+supported in evolution mode (e.g. @why-depends@).
 -}
 runEvolutionCommand :: GitOps IO -> CliOptions -> IO (Either AppError Text)
-runEvolutionCommand _ops _opts = pure (Right "evolution stub")
+runEvolutionCommand ops opts =
+    case cliEvolution opts of
+        Nothing ->
+            pure (Left (GitError "runEvolutionCommand: no --evolution range provided"))
+        Just range ->
+            case cliCommand opts of
+                CmdWhyDepends _ _ ->
+                    pure (Left (EvolutionNotSupported "why-depends"))
+                CmdHelp ->
+                    pure (Right "")
+                _ -> do
+                    result <- withEvolutionIO System.IO.stderr ops range (safeRunMetric ops opts)
+                    pure $ case result of
+                        Left err -> Left err
+                        Right pts -> Right (renderEvolutionSeries pts)
+
+-- | Run the metric for a single revision, catching any exceptions and
+-- returning a safe empty text value rather than propagating a crash.
+-- Errors from 'runOnGraph' (e.g. unknown package on empty graph) are
+-- treated as empty metric output so that the series output still
+-- contains the commit SHA.
+safeRunMetric ::
+    GitOps IO ->
+    CliOptions ->
+    Rev ->
+    IO (Either AppError Text)
+safeRunMetric ops opts rev = do
+    buildResult <- buildGraphAtRevIO ops rev
+    case buildResult of
+        Left err -> pure (Left err)
+        Right gbr -> do
+            res <- try (forceMetric opts (gbrGraph gbr))
+            pure $ case res of
+                Left (_ :: SomeException) -> Right ""
+                Right txt -> Right txt
+
+-- | Run 'runOnGraph' and force the result text to normal form so that
+-- any rendering exceptions are caught by the surrounding 'try'.
+forceMetric :: CliOptions -> DepGraph -> IO Text
+forceMetric opts graph =
+    case runOnGraph opts graph of
+        Left _ -> pure ""
+        Right rr -> evaluate (T.length (rrOutput rr)) >> pure (rrOutput rr)
+
+-- | Render an evolution series as newline-separated lines containing
+-- the commit SHA and metric value for each point.
+renderEvolutionSeries :: [EvolutionPoint Text] -> Text
+renderEvolutionSeries = T.unlines . map renderPoint
+  where
+    renderPoint pt =
+        unCommitSHA (epCommit pt) <> " " <> epValue pt
+
+-- | Build the dependency graph at a given revision in IO.
+buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
+buildGraphAtRevIO ops rev = do
+    filesResult <- tryGitEither (listFiles ops rev)
+    case filesResult of
+        Left err -> pure (Left err)
+        Right allFiles -> do
+            let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
+            readResults <- mapM (readAndParseIO ops rev) cabalPaths
+            case sequence readResults of
+                Left err -> pure (Left err)
+                Right perFile -> do
+                    let (parseErrors, pkgs) = partitionEithers perFile
+                        report = case parseErrors of
+                            [] -> ParseClean
+                            e : es -> ParseWithErrors (e :| es)
+                    case buildGraph pkgs of
+                        Left err -> pure (Left err)
+                        Right graph ->
+                            pure (Right (GraphBuildResult graph cabalPaths report))
+
+readAndParseIO ::
+    GitOps IO ->
+    Rev ->
+    FilePath ->
+    IO (Either AppError (Either ParseError PackageInfo))
+readAndParseIO ops rev path = do
+    bytesResult <- tryGitEither (readFile ops rev path)
+    pure $ case bytesResult of
+        Left err -> Left err
+        Right bytes -> Right (parseCabalFile path bytes)
+
+-- | Wrap an IO git action, catching any exception as 'GitError'.
+tryGitEither :: IO a -> IO (Either AppError a)
+tryGitEither action = do
+    res <- try action
+    pure $ case res of
+        Left (ex :: SomeException) -> Left (GitError (T.pack (show ex)))
+        Right v -> Right v

@@ -6,7 +6,7 @@ import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs, renderHel
 import CabalDepGraph.Error (printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Graph (buildGraph)
-import CabalDepGraph.Runner (RunResult (..), runOnGraph)
+import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph)
 import CabalDepGraph.Types (AppError (..), PackageInfo, ParseError, Rev, mkRev)
 import Control.Exception (SomeException, try)
 import Data.Either (partitionEithers)
@@ -75,13 +75,21 @@ main = do
         CmdHelp -> do
             putStr (T.unpack renderHelpText)
             exitSuccess
-        _ -> do
-            gbrResult <- buildGraphAtRevIO mkGitOps
-            gbr <- case gbrResult of
-                Left err -> printAppErrorAndExit err
-                Right r -> pure r
-            case runOnGraph opts (gbrGraph gbr) of
-                Left err -> printAppErrorAndExit err
-                Right rr -> do
-                    TIO.putStr (rrOutput rr)
-                    exitWith (rrExitCode rr)
+        _ -> case cliEvolution opts of
+            Just _ -> do
+                result <- runEvolutionCommand mkGitOps opts
+                case result of
+                    Left err -> printAppErrorAndExit err
+                    Right txt -> do
+                        TIO.putStr txt
+                        exitSuccess
+            Nothing -> do
+                gbrResult <- buildGraphAtRevIO mkGitOps
+                gbr <- case gbrResult of
+                    Left err -> printAppErrorAndExit err
+                    Right r -> pure r
+                case runOnGraph opts (gbrGraph gbr) of
+                    Left err -> printAppErrorAndExit err
+                    Right rr -> do
+                        TIO.putStr (rrOutput rr)
+                        exitWith (rrExitCode rr)
