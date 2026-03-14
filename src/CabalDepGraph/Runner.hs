@@ -17,9 +17,13 @@ module CabalDepGraph.Runner (
 
     -- * Dispatch
     runOnGraph,
+
+    -- * Evolution dispatch (stub)
+    runEvolutionCommand,
 ) where
 
 import CabalDepGraph.Cli (CliOptions (..), Command (..))
+import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph)
 import CabalDepGraph.Lint (checkLint, checkLintDelta)
 import CabalDepGraph.Output.Html (
@@ -325,3 +329,19 @@ aesonToText v = TL.toStrict (TLE.decodeUtf8 (encode v))
 -- | Render a list of 'HubScoreResult' as a JSON array.
 renderHubScoreListResult :: [HubScoreResult] -> Value
 renderHubScoreListResult = toJSON . map renderHubScoreResult
+
+------------------------------------------------------------------------
+-- Evolution command dispatch (stub)
+------------------------------------------------------------------------
+
+{- | EVOLUTION_MODE-SC-003
+
+Dispatch a metric command with @--evolution@ active, producing a
+evolution-series output.
+
+STUB: returns @Right "evolution stub"@.  Real implementation must enumerate
+commits via 'logCabalCommits', evaluate the metric per revision, and render
+the result series.
+-}
+runEvolutionCommand :: GitOps IO -> CliOptions -> IO (Either AppError Text)
+runEvolutionCommand _ops _opts = pure (Right "evolution stub")

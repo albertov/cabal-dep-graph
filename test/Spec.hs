@@ -6,7 +6,7 @@ import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs, renderHelpText)
 import CabalDepGraph.Delta (metricDeltaFor, packageAnnotations, resolveDeltaRange)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
-import CabalDepGraph.Evolution (withEvolution)
+import CabalDepGraph.Evolution (withEvolution, withEvolutionIO)
 import CabalDepGraph.Git (GitOps (..), mkGitOps, mkGitOpsWithRunner)
 import CabalDepGraph.Git qualified as Git
 import CabalDepGraph.Git.Mock (GitMockError (..), mockGitOps)
@@ -51,7 +51,7 @@ import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (annotateWhyDependsDeltaPaths, collapseWhyDependsPaths, whyDepends)
-import CabalDepGraph.Runner (RunResult (..), runOnGraph)
+import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
     DepWeightResult (..),
@@ -1614,6 +1614,154 @@ spec = describe "CabalDepGraph scaffold" $ do
                     Right points -> do
                         length points `shouldBe` 2
                         map epValue points `shouldBe` [1, 2]
+
+        -- -----------------------------------------------------------------------
+        -- withEvolutionIO / runEvolutionCommand RED tests (bead 15.6)
+        -- -----------------------------------------------------------------------
+
+        -- \| EVOLUTION_MODE-SC-011
+        -- When the commit list has >10 entries, withEvolutionIO MUST emit at
+        -- least one "progress" line to the supplied stderr handle.
+        -- STUB returns Right [] and emits nothing → stderr empty → test fails.
+        it "EVOLUTION_MODE-SC-011: withEvolutionIO emits progress to stderr for >10 commits" $ do
+            let -- Build 11 fake commits: SHAs are 40-char hex strings.
+                mkSHA11 i =
+                    T.replicate (38 - length (show i)) "a"
+                        <> T.pack (show i)
+                        <> "00"
+                fakeSHAs =
+                    [ case mkCommitSHA (mkSHA11 i) of
+                        Right s -> s
+                        Left e -> error $ "bad sha " <> show i <> ": " <> e
+                    | i <- [(0 :: Int) .. 10]
+                    ]
+                fakeTS = UTCTime (fromGregorian 2024 1 1) 0
+                fakeCommits = [(s, fakeTS) | s <- fakeSHAs]
+
+                range11 = EvolutionRange (mkRev "r0") (mkRev "r11")
+
+                ioOps =
+                    GitOps
+                        { listFiles = \_rev -> pure []
+                        , readFile = \_rev _path -> pure ""
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom range11 && to == erTo range11
+                                then pure fakeCommits
+                                else pure []
+                        }
+
+            resultRef11 <- newIORef (Left (GitError "not yet run") :: Either AppError [EvolutionPoint ()])
+            captured <- captureStderr $ do
+                r <- withEvolutionIO stderr ioOps range11 $ \_rev ->
+                    pure (Right ())
+                modifyIORef' resultRef11 (const r)
+
+            -- Primary SC-011 assertion: progress must appear in stderr.
+            T.isInfixOf "progress" (T.pack captured) `shouldBe` True
+            -- Secondary: correct point count (stub returns [] → fails here too).
+            pts11 <- readIORef resultRef11
+            case pts11 of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right pts ->
+                    length pts `shouldBe` 11
+
+        -- \| EVOLUTION_MODE-SC-012
+        -- When the commit list has <=10 entries, withEvolutionIO MUST NOT emit
+        -- any progress to stderr.
+        -- STUB returns Right [] with zero points → count assertion fails.
+        it "EVOLUTION_MODE-SC-012: withEvolutionIO emits no progress to stderr for <=10 commits" $ do
+            let mkSHA5 i =
+                    T.replicate (38 - length (show i)) "b"
+                        <> T.pack (show i)
+                        <> "00"
+                fakeSHAs5 =
+                    [ case mkCommitSHA (mkSHA5 i) of
+                        Right s -> s
+                        Left e -> error $ "bad sha " <> show i <> ": " <> e
+                    | i <- [(0 :: Int) .. 4]
+                    ]
+                fakeTS5 = UTCTime (fromGregorian 2024 2 1) 0
+                fakeCommits5 = [(s, fakeTS5) | s <- fakeSHAs5]
+
+                range5 = EvolutionRange (mkRev "s0") (mkRev "s5")
+
+                ioOps5 =
+                    GitOps
+                        { listFiles = \_rev -> pure []
+                        , readFile = \_rev _path -> pure ""
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom range5 && to == erTo range5
+                                then pure fakeCommits5
+                                else pure []
+                        }
+
+            -- Capture the result via IORef so we can assert count outside captureStderr.
+            resultRef <- newIORef (Left (GitError "not yet run") :: Either AppError [EvolutionPoint ()])
+            captured5 <- captureStderr $ do
+                r <- withEvolutionIO stderr ioOps5 range5 $ \_rev ->
+                    pure (Right ())
+                modifyIORef' resultRef (const r)
+
+            -- Assert no progress emitted (stub passes this trivially).
+            captured5 `shouldBe` ""
+            -- Assert point count (stub returns [] → fails here).
+            pts5 <- readIORef resultRef
+            case pts5 of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right pts ->
+                    length pts `shouldBe` 5
+
+        -- \| EVOLUTION_MODE-SC-003
+        -- runEvolutionCommand for a metric command with cliEvolution set must
+        -- return a Right result containing at least one commit SHA marker
+        -- from the fake git log, NOT the literal "evolution stub".
+        -- STUB returns Right "evolution stub" → assertion fails.
+        it "EVOLUTION_MODE-SC-003: runEvolutionCommand for metric command returns evolution-series output" $ do
+            let sha1T' = "aaaa111111111111111111111111111111111111"
+                sha1' = case mkCommitSHA sha1T' of
+                    Right s -> s
+                    Left e -> error $ "bad sha: " <> e
+                fakeTS' = UTCTime (fromGregorian 2024 3 1) 0
+
+                range' = EvolutionRange (mkRev "from-sc003") (mkRev "to-sc003")
+
+                ioOps' =
+                    GitOps
+                        { listFiles = \_rev -> pure []
+                        , readFile = \_rev _path -> pure ""
+                        , mergeBase = \_r1 _r2 -> pure (mkRev "merge-base")
+                        , logCabalCommits = \from to ->
+                            if from == erFrom range' && to == erTo range'
+                                then pure [(sha1', fakeTS')]
+                                else pure []
+                        }
+
+                opts =
+                    CliOptions
+                        { cliCommand = CmdRippleReport
+                        , cliEvolution = Just range'
+                        , cliDelta = Nothing
+                        , cliOutput = Terminal NoColor
+                        , cliLint = Nothing
+                        }
+
+            result <- runEvolutionCommand ioOps' opts
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right txt -> do
+                    -- Must NOT be the plain stub sentinel.
+                    txt `shouldNotBe` "evolution stub"
+                    -- Must contain the commit SHA marker so callers can
+                    -- identify which commits were evaluated.
+                    T.isInfixOf sha1T' txt `shouldBe` True
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Query.BlastRadius RED tests
