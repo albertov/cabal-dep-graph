@@ -4930,6 +4930,76 @@ spec = describe "CabalDepGraph scaffold" $ do
                 )
                 flags
 
+        -- -----------------------------------------------------------------------
+        -- cabal-graph-9mb.4.4: lint CLI parser tests (RED)
+        -- -----------------------------------------------------------------------
+
+        -- \| OUTPUT_MODES-SC-019 / EDGE-002: --lint without any --max-* threshold flag
+        -- must be rejected with LintWithoutThresholds.
+        -- RED: parseCliArgs does not recognise --lint → returns Left (GitError "unknown flag: --lint")
+        --      instead of Left LintWithoutThresholds.
+        it "OUTPUT_MODES-SC-019/EDGE-002: --lint alone is rejected with LintWithoutThresholds" $
+            parseCliArgs ["ripple-report", "--lint"]
+                `shouldBe` Left LintWithoutThresholds
+
+        -- \| OUTPUT_MODES-SC-019: --lint with --max-ripple-score=500 is a valid combination.
+        -- Sets cliLint = Just (LintConfig (Just 500) Nothing Nothing Nothing).
+        -- RED: parseCliArgs does not recognise --lint / --max-ripple-score → returns Left.
+        it "OUTPUT_MODES-SC-019: --lint --max-ripple-score=500 sets cliLint correctly" $ do
+            let result = parseCliArgs ["ripple-report", "--lint", "--max-ripple-score=500"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right opts ->
+                    -- Exact cliLint payload: maxRippleScore=Just 500, rest Nothing
+                    cliLint opts
+                        `shouldBe` Just
+                            LintConfig
+                                { lcMaxRippleScore = Just 500
+                                , lcMaxDepWeight = Nothing
+                                , lcMaxDepth = Nothing
+                                , lcMaxIncrease = Nothing
+                                }
+
+        -- \| OUTPUT_MODES-SC-019 / EDGE-002: --max-increase without --delta is invalid.
+        -- --max-increase is a delta-relative metric; without --delta there is no base.
+        -- RED: parseCliArgs does not recognise --max-increase → returns Left (GitError "unknown flag")
+        --      instead of the correct validation-gap error.
+        it "OUTPUT_MODES-SC-019/EDGE-002: --lint --max-increase=10 without --delta is rejected" $ do
+            let result = parseCliArgs ["ripple-report", "--lint", "--max-increase=10"]
+            case result of
+                Right _ ->
+                    expectationFailure "expected Left but got Right"
+                Left err -> do
+                    -- Must NOT succeed, and must mention both --max-increase and --delta
+                    let msg = T.pack (show err)
+                    T.isInfixOf "--max-increase" msg `shouldBe` True
+                    T.isInfixOf "--delta" msg `shouldBe` True
+
+        -- \| OUTPUT_MODES-SC-019: --delta --lint --max-increase=10 is a valid combination.
+        -- Sets cliDelta = Just DefaultDelta AND cliLint with lcMaxIncrease = Just 10.
+        -- RED: parseCliArgs does not recognise --lint / --max-increase → returns Left.
+        it "OUTPUT_MODES-SC-019: --delta --lint --max-increase=10 sets both cliDelta and cliLint" $ do
+            let result =
+                    parseCliArgs ["ripple-report", "--delta", "--lint", "--max-increase=10"]
+            case result of
+                Left err ->
+                    expectationFailure $
+                        "expected Right but got Left: " <> show err
+                Right opts -> do
+                    -- cliDelta must be set to DefaultDelta
+                    cliDelta opts `shouldBe` Just DefaultDelta
+                    -- cliLint must carry the max-increase threshold
+                    cliLint opts
+                        `shouldBe` Just
+                            LintConfig
+                                { lcMaxRippleScore = Nothing
+                                , lcMaxDepWeight = Nothing
+                                , lcMaxDepth = Nothing
+                                , lcMaxIncrease = Just 10
+                                }
+
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Error RED tests
     -- -----------------------------------------------------------------------
