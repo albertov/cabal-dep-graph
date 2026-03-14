@@ -34,6 +34,7 @@ library
     CabalDepGraph.Output.Types
     CabalDepGraph.Query.BlastRadius
     CabalDepGraph.Query.Depth
+    CabalDepGraph.Query.DepWeight
     CabalDepGraph.Query.HubScore
     CabalDepGraph.Query.WhyDepends
     CabalDepGraph.Score.Types

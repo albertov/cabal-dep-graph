@@ -40,6 +40,7 @@ import CabalDepGraph.Output.Types (
  )
 import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
+import CabalDepGraph.Query.DepWeight (depWeight)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
@@ -1983,6 +1984,152 @@ spec = describe "CabalDepGraph scaffold" $ do
                         Left err ->
                             expectationFailure $
                                 "expected UnknownPackage but got: " <> show err
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.DepWeight RED tests
+    -- -----------------------------------------------------------------------
+    -- | DEP_WEIGHT-FR-001 / DEP_WEIGHT-FR-002 / DEP_WEIGHT-EDGE-002
+    -- Topology for FR-001/SC-001: api-server(5) → core-types(20), utils(8)
+    -- api-server itself has 5 modules; total closure = api-server + core-types + utils
+    -- Topology for FR-001/SC-002: app(3) → api-server(5) → core-types(20)
+    -- app closure = {app, api-server, core-types}; total = 3+5+20 = 28, count = 3
+    describe "CabalDepGraph.Query.DepWeight" $ do
+        -- Shared in-memory PackageInfo helpers.
+        -- mkPIw name moduleCount deps builds a PackageInfo with the given module count.
+        let mkPIw name mc deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount mc)
+
+            -- SC-001 fixture: api-server(5) → core-types(20), utils(8)
+            -- api-server depends on both; external "base" is filtered out.
+            piCoreTypes = mkPIw "core-types" 20 []
+            piUtils = mkPIw "utils" 8 []
+            piApiServer = mkPIw "api-server" 5 ["core-types", "utils", "base"]
+
+            sc001Pkgs = [piCoreTypes, piUtils, piApiServer]
+
+            -- SC-002 fixture: app(3) → api-server(5) → core-types(20)
+            -- Transitive: app closure = {app, api-server, core-types}; total = 28
+            piCoreTypes2 = mkPIw "core-types" 20 []
+            piApiServer2 = mkPIw "api-server" 5 ["core-types"]
+            piApp = mkPIw "app" 3 ["api-server"]
+
+            sc002Pkgs = [piCoreTypes2, piApiServer2, piApp]
+
+            -- FR-002 fixture: two packages with same module count → tie-breaking by name
+            -- alpha-pkg(10) and beta-pkg(10): same count, alpha < beta alphabetically
+            -- Self is zeta-pkg(1) → closure = {zeta-pkg, alpha-pkg, beta-pkg}
+            piAlpha = mkPIw "alpha-pkg" 10 []
+            piBeta = mkPIw "beta-pkg" 10 []
+            piZeta = mkPIw "zeta-pkg" 1 ["alpha-pkg", "beta-pkg"]
+
+            fr002Pkgs = [piAlpha, piBeta, piZeta]
+
+        -- | DEP_WEIGHT-FR-001 + SC-001: direct deps include self.
+        -- api-server(5) depends on core-types(20) and utils(8); "base" is external.
+        -- Closure = {api-server, core-types, utils}: total = 5+20+8 = 33, depCount = 3.
+        -- STUB: error "depWeight: not implemented" → exception, not Right → fails.
+        it "DEP_WEIGHT-FR-001+SC-001: api-server direct closure total=33 depCount=3" $
+            -- SC-001: self included in closure (api-server counted)
+            -- SC-001: external dep "base" NOT in closure
+            case buildGraph sc001Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case depWeight g (mkPackageName "api-server") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            -- DEP_WEIGHT-FR-001 / SC-001: total weight = 5+20+8 = 33
+                            unModuleCount (dwTotalWeight result) `shouldBe` 33
+                            -- DEP_WEIGHT-FR-001 / SC-001: dependency count = 3 (self + 2 deps)
+                            dwDependencyCount result `shouldBe` 3
+
+        -- | DEP_WEIGHT-FR-001 + SC-002: transitive deps included.
+        -- app(3) → api-server(5) → core-types(20); total = 3+5+20 = 28, depCount = 3.
+        -- STUB: error "depWeight: not implemented" → exception → fails.
+        it "DEP_WEIGHT-FR-001+SC-002: app transitive closure total=28 depCount=3" $
+            -- SC-002: transitive dep core-types(20) included even though app does not
+            -- directly depend on it
+            case buildGraph sc002Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case depWeight g (mkPackageName "app") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            -- DEP_WEIGHT-FR-001 / SC-002: total = 3+5+20 = 28
+                            unModuleCount (dwTotalWeight result) `shouldBe` 28
+                            -- DEP_WEIGHT-FR-001 / SC-002: count = 3 (app + api-server + core-types)
+                            dwDependencyCount result `shouldBe` 3
+
+        -- | DEP_WEIGHT-FR-002: deterministic breakdown ordering with ties broken by name.
+        -- zeta-pkg(1) → alpha-pkg(10), beta-pkg(10).
+        -- Sorted by module count desc, then name asc on ties:
+        -- primary sort desc: alpha(10) and beta(10) tie; tie-break asc name → alpha before beta.
+        -- So expected order: [alpha-pkg(10), beta-pkg(10), zeta-pkg(1)].
+        -- Repeated calls must return identical order (stable / deterministic).
+        -- STUB: error "depWeight: not implemented" → exception → fails.
+        it "DEP_WEIGHT-FR-002: breakdown sorted desc by count, ties broken by name asc" $
+            case buildGraph fr002Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case depWeight g (mkPackageName "zeta-pkg") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            let breakdown = dwBreakdown result
+                                names = map (unPackageName . fst) breakdown
+                                counts = map (unModuleCount . snd) breakdown
+                            -- DEP_WEIGHT-FR-002: exactly 3 entries
+                            length breakdown `shouldBe` 3
+                            -- DEP_WEIGHT-FR-002: alpha-pkg before beta-pkg (tie-break by name)
+                            names `shouldBe` ["alpha-pkg", "beta-pkg", "zeta-pkg"]
+                            -- DEP_WEIGHT-FR-002: counts are non-increasing
+                            counts `shouldBe` [10, 10, 1]
+
+        -- | DEP_WEIGHT-FR-002: repeated calls return identical breakdown (deterministic).
+        -- Querying the same graph twice must yield bit-for-bit identical results.
+        -- STUB: error "depWeight: not implemented" → exception → fails.
+        it "DEP_WEIGHT-FR-002: repeated calls produce identical ordering (stable)" $
+            case buildGraph fr002Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case depWeight g (mkPackageName "zeta-pkg") of
+                        Left err ->
+                            expectationFailure $
+                                "first call failed: " <> show err
+                        Right r1 ->
+                            case depWeight g (mkPackageName "zeta-pkg") of
+                                Left err ->
+                                    expectationFailure $
+                                        "second call failed: " <> show err
+                                Right r2 ->
+                                    -- DEP_WEIGHT-FR-002: both calls must produce identical breakdown
+                                    dwBreakdown r1 `shouldBe` dwBreakdown r2
+
+        -- | DEP_WEIGHT-EDGE-002: unknown package returns Left UnknownPackage.
+        -- Querying a package not in the graph must return Left (UnknownPackage pkg _).
+        -- STUB: error "depWeight: not implemented" → exception → fails.
+        it "DEP_WEIGHT-EDGE-002: unknown package returns Left UnknownPackage" $
+            case buildGraph sc001Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case depWeight g (mkPackageName "no-such-package") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg _) ->
+                            -- DEP_WEIGHT-EDGE-002: error carries the queried package name
+                            pkg `shouldBe` mkPackageName "no-such-package"
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
 
     -- -----------------------------------------------------------------------
     -- CabalDepGraph.Output.Json RED tests
