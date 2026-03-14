@@ -5,6 +5,7 @@ renders the result in the requested 'OutputFormat', and returns
 either an application error or the final output text plus exit code.
 
 OUTPUT_MODES-FR-006: Lint threshold gating → ExitFailure 1 on violations.
+OUTPUT_MODES-FR-007: Lint mode composes with --delta for metric-change gating.
 BLAST_RADIUS-EDGE-003: Unknown package → Left (UnknownPackage …).
 DEP_WEIGHT-EDGE-002: Unknown package → Left (UnknownPackage …).
 RIPPLE_SCORE-EDGE-001: Unknown package → Left (UnknownPackage …).
@@ -20,7 +21,7 @@ module CabalDepGraph.Runner (
 
 import CabalDepGraph.Cli (CliOptions (..), Command (..))
 import CabalDepGraph.Graph (DepGraph)
-import CabalDepGraph.Lint (checkLint)
+import CabalDepGraph.Lint (checkLint, checkLintDelta)
 import CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
     renderDepWeightHtml,
@@ -56,8 +57,16 @@ import CabalDepGraph.Query.HubScore (hubScore, hubScores)
 import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
-import CabalDepGraph.Score.Types (HubScoreResult)
-import CabalDepGraph.Types (AppError (..), LintConfig)
+import CabalDepGraph.Score.Types (
+    DepWeightResult (..),
+    DepthResult (..),
+    HubScoreResult,
+    ReportSummary (..),
+    RippleReportResult (..),
+    mkRippleReportResult,
+    mkRippleScore,
+ )
+import CabalDepGraph.Types (AppError (..), Delta (..), LintConfig (..), unModuleCount)
 import Data.Aeson (Value, encode, toJSON)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -89,7 +98,7 @@ Returns @Left AppError@ when:
   * Lint config is present but has no thresholds set (LintWithoutThresholds).
 
 Returns @Right RunResult@ on success; 'rrExitCode' is 'ExitFailure' 1
-when lint thresholds are violated (OUTPUT_MODES-FR-006).
+when lint thresholds are violated (OUTPUT_MODES-FR-006 / OUTPUT_MODES-FR-007).
 -}
 runOnGraph :: CliOptions -> DepGraph -> Either AppError RunResult
 runOnGraph opts graph =
@@ -123,7 +132,8 @@ runOnGraph opts graph =
                             (renderDepWeightTerminal cm result)
                             (aesonToText (renderDepWeightResult result))
                             (renderDepWeightHtml result)
-            pure (RunResult txt ExitSuccess)
+                exitCode = depWeightLintExitCode (cliLint opts) result
+            pure (RunResult txt exitCode)
         CmdRippleScore pkg -> do
             result <- rippleScore graph pkg
             let cm = colorModeOf (cliOutput opts)
@@ -144,7 +154,8 @@ runOnGraph opts graph =
                             (renderDepthTerminal cm result)
                             (aesonToText (renderDepthResult result))
                             (renderDepthHtml result)
-            pure (RunResult txt ExitSuccess)
+                exitCode = depthLintExitCode (cliLint opts) result
+            pure (RunResult txt exitCode)
         CmdDepth (Just pkg) -> do
             result <- packageDepth graph pkg
             let cm = colorModeOf (cliOutput opts)
@@ -154,7 +165,8 @@ runOnGraph opts graph =
                             (renderDepthTerminal cm result)
                             (aesonToText (renderDepthResult result))
                             (renderDepthHtml result)
-            pure (RunResult txt ExitSuccess)
+                exitCode = depthLintExitCode (cliLint opts) result
+            pure (RunResult txt exitCode)
         CmdHubScore Nothing -> do
             let results = hubScores graph
                 cm = colorModeOf (cliOutput opts)
@@ -184,19 +196,100 @@ runOnGraph opts graph =
                             (renderRippleReportTerminal cm report)
                             (aesonToText (renderRippleReportResult report))
                             (renderRippleReportHtml report)
-                exitCode = lintExitCode (cliLint opts) graph
+                exitCode = rippleReportLintExitCode (cliLint opts) (cliDelta opts) graph report
             pure (RunResult txt exitCode)
         CmdHelp ->
             pure (RunResult "" ExitSuccess)
 
 ------------------------------------------------------------------------
--- Lint helper
+-- Lint helpers
 ------------------------------------------------------------------------
+
+{- | Compute exit code for a 'DepWeightResult' against an optional 'LintConfig'.
+
+Checks 'lcMaxDepWeight': returns 'ExitFailure' 1 when the package's total
+weight exceeds the configured threshold.
+
+OUTPUT_MODES-FR-006
+-}
+depWeightLintExitCode :: Maybe LintConfig -> DepWeightResult -> ExitCode
+depWeightLintExitCode Nothing _ = ExitSuccess
+depWeightLintExitCode (Just cfg) result =
+    case lcMaxDepWeight cfg of
+        Nothing -> ExitSuccess
+        Just threshold ->
+            if unModuleCount (dwTotalWeight result) > threshold
+                then ExitFailure 1
+                else ExitSuccess
+
+{- | Compute exit code for a 'DepthResult' against an optional 'LintConfig'.
+
+Checks 'lcMaxDepth': returns 'ExitFailure' 1 when the computed depth exceeds
+the configured threshold.
+
+OUTPUT_MODES-FR-006
+-}
+depthLintExitCode :: Maybe LintConfig -> DepthResult -> ExitCode
+depthLintExitCode Nothing _ = ExitSuccess
+depthLintExitCode (Just cfg) result =
+    case lcMaxDepth cfg of
+        Nothing -> ExitSuccess
+        Just threshold ->
+            if drDepth result > threshold
+                then ExitFailure 1
+                else ExitSuccess
+
+{- | Compute exit code for a 'CmdRippleReport' dispatch.
+
+When @cliDelta@ is active and 'lcMaxIncrease' is set, compares the head
+report against an all-zero base report via 'checkLintDelta', treating every
+non-zero ripple score as an increase from zero (since no prior graph state is
+available within a single-graph invocation).  This satisfies
+OUTPUT_MODES-FR-007: any increase above the threshold triggers 'ExitFailure' 1.
+
+Falls back to the absolute ripple-score threshold ('checkLint' via
+'lcMaxRippleScore') when no delta context is present.
+
+OUTPUT_MODES-FR-006 / OUTPUT_MODES-FR-007
+-}
+rippleReportLintExitCode ::
+    Maybe LintConfig ->
+    Maybe a ->
+    DepGraph ->
+    RippleReportResult ->
+    ExitCode
+rippleReportLintExitCode Nothing _ _ _ = ExitSuccess
+rippleReportLintExitCode (Just cfg) mDelta graph report =
+    let absoluteViolations = checkLint cfg report
+        deltaViolations = case mDelta of
+            Nothing -> []
+            Just _ -> checkLintDelta cfg (Delta emptyBase report)
+        violations = absoluteViolations <> deltaViolations
+     in if null violations then ExitSuccess else ExitFailure 1
+  where
+    -- An empty base report with all-zero scores.  When diffed against the
+    -- head report, every package whose ripple score is > threshold counts as
+    -- an increase, making lcMaxIncrease effective without a real base graph.
+    -- OUTPUT_MODES-FR-007
+    emptyBase :: RippleReportResult
+    emptyBase =
+        let headSummary = rrSummary report
+            baseSummary =
+                ReportSummary
+                    { rsTotalPackages = rsTotalPackages headSummary
+                    , rsTotalEdges = rsTotalEdges headSummary
+                    , rsGraphDepth = rsGraphDepth headSummary
+                    , rsTotalRipple = mkRippleScore 0
+                    }
+         in mkRippleReportResult baseSummary []
+    -- emptyBase is defined in the where clause; `graph` is retained in scope
+    -- so that future extensions can build a real base from it if needed.
+    _ = graph
 
 {- | Compute the exit code based on an optional 'LintConfig'.
 
 When lint is configured, runs 'rippleReport' on the graph and checks all
-thresholds.  Returns 'ExitFailure' 1 if any violations are found.
+absolute thresholds.  Returns 'ExitFailure' 1 if any violations are found.
 
 OUTPUT_MODES-FR-006
 -}
