@@ -14,7 +14,6 @@ module CabalDepGraph.Output.Json (
     renderHubScoreResult,
     renderGraphBuildResult,
     renderRippleReportResult,
-    -- * Stub renderers (DEP_WEIGHT-EDGE-002 / RIPPLE_SCORE-EDGE-001)
     renderDepWeightResult,
     renderRippleScoreResult,
 ) where
@@ -249,27 +248,46 @@ renderWhyDependsDeltaResult delta =
 
 {- | Render a 'DepWeightResult' as a JSON object.
 
-Schema (stub): @{ "totalWeight": Int, "package": String, "dependencyCount": Int }@
+Schema: @{ "package": String, "totalWeight": Int, "dependencyCount": Int, "breakdown": [{ "package": String, "modules": Int }] }@
 
-DEP_WEIGHT-EDGE-002: stub placeholder — full rendering in GREEN phase.
+DEP_WEIGHT-EDGE-002: full rendering — GREEN phase.
 -}
 renderDepWeightResult :: DepWeightResult -> Value
 renderDepWeightResult r =
     object
         [ "package" .= unPackageName (dwPackage r)
-        , "totalWeight" .= (0 :: Int)
-        , "dependencyCount" .= (0 :: Int)
+        , "totalWeight" .= unModuleCount (dwTotalWeight r)
+        , "dependencyCount" .= dwDependencyCount r
+        , "breakdown"
+            .= map
+                ( \(pkg, mc) ->
+                    object
+                        [ "package" .= unPackageName pkg
+                        , "modules" .= unModuleCount mc
+                        ]
+                )
+                (dwBreakdown r)
         ]
 
 {- | Render a 'RippleScoreResult' as a JSON object.
 
-Schema (stub): @{ "package": String, "rippleScore": Int }@
+Schema: @{ "package": String, "rippleScore": Int, "blastRadiusCount": Int, "topContributors": [{ "package": String, "modules": Int }] }@
 
-RIPPLE_SCORE-EDGE-001: stub placeholder — full rendering in GREEN phase.
+RIPPLE_SCORE-EDGE-001: full rendering — GREEN phase.
 -}
 renderRippleScoreResult :: RippleScoreResult -> Value
 renderRippleScoreResult r =
     object
         [ "package" .= unPackageName (rsPackage r)
-        , "rippleScore" .= (0 :: Int)
+        , "rippleScore" .= unRippleScore (rsScore r)
+        , "blastRadiusCount" .= rsBlastRadiusCount r
+        , "topContributors"
+            .= map
+                ( \(pkg, mc) ->
+                    object
+                        [ "package" .= unPackageName pkg
+                        , "modules" .= unModuleCount mc
+                        ]
+                )
+                (rsTopContributors r)
         ]

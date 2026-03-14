@@ -484,16 +484,50 @@ annotationLabel WhyPathUnchanged = "UNCHANGED"
 
 {- | Render a 'DepWeightResult' as self-contained HTML.
 
-DEP_WEIGHT-EDGE-002: stub placeholder — full rendering in GREEN phase.
+DEP_WEIGHT-EDGE-002: full rendering — GREEN phase.
 -}
 renderDepWeightHtml :: DepWeightResult -> Text
-renderDepWeightHtml _result =
-    "<html><body><p>Dep Weight (stub)</p></body></html>"
+renderDepWeightHtml result =
+    let pkg = escapeHtml (unPackageName (dwPackage result))
+        totalW = T.pack (show (unModuleCount (dwTotalWeight result)))
+        depCnt = T.pack (show (dwDependencyCount result))
+        rows =
+            map
+                ( \(p, mc) ->
+                    [ escapeHtml (unPackageName p)
+                    , T.pack (show (unModuleCount mc))
+                    ]
+                )
+                (dwBreakdown result)
+        title = "Dep Weight: " <> pkg
+        body =
+            dl "Package" pkg
+                <> dl "Total Modules" totalW
+                <> dl "Dependency Count" depCnt
+                <> accessibleTable "Breakdown" ["Package", "Modules"] rows
+     in doc title body
 
 {- | Render a 'RippleScoreResult' as self-contained HTML.
 
-RIPPLE_SCORE-EDGE-001: stub placeholder — full rendering in GREEN phase.
+RIPPLE_SCORE-EDGE-001: full rendering — GREEN phase.
 -}
 renderRippleScoreHtml :: RippleScoreResult -> Text
-renderRippleScoreHtml _result =
-    "<html><body><p>Ripple Score (stub)</p></body></html>"
+renderRippleScoreHtml result =
+    let pkg = escapeHtml (unPackageName (rsPackage result))
+        score = T.pack (show (unRippleScore (rsScore result)))
+        blastCnt = T.pack (show (rsBlastRadiusCount result))
+        rows =
+            map
+                ( \(p, mc) ->
+                    [ escapeHtml (unPackageName p)
+                    , T.pack (show (unModuleCount mc))
+                    ]
+                )
+                (rsTopContributors result)
+        title = "Ripple Score: " <> pkg
+        body =
+            dl "Package" pkg
+                <> dl "Ripple Score" score
+                <> dl "Blast Radius Count" blastCnt
+                <> accessibleTable "Top Contributors" ["Package", "Modules"] rows
+     in doc title body

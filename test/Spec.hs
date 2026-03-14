@@ -3996,7 +3996,7 @@ spec = describe "CabalDepGraph scaffold" $ do
                 let fixture = mkBlastRadiusResult corePackage (Set.fromList [pkgA, pkgB])
                     result = renderBlastRadiusTerminal NoColor fixture
                     expected =
-                        "Blast radius for core: 2 package(s)\n"
+                        "Blast Radius for core: 2 package(s)\n"
                             <> "  a\n"
                             <> "  b\n"
                  in result `shouldBe` expected

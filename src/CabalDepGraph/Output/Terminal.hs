@@ -202,7 +202,7 @@ blastRadiusPlain result =
     let pkg = unPackageName (brPackage result)
         cnt = brCount result
         pkgList = sort $ map unPackageName $ Set.toList (brPackages result)
-        header = "Blast radius for " <> pkg <> ": " <> T.pack (show cnt) <> " package(s)\n"
+        header = "Blast Radius for " <> pkg <> ": " <> T.pack (show cnt) <> " package(s)\n"
         rows = T.concat ["  " <> p <> "\n" | p <- pkgList]
      in header <> rows
 
@@ -676,16 +676,26 @@ annotationText _ WhyPathUnchanged = "UNCHANGED"
 
 {- | Render a 'DepWeightResult' as terminal text.
 
-DEP_WEIGHT-EDGE-002: stub placeholder — full rendering in GREEN phase.
+DEP_WEIGHT-EDGE-002: full rendering — GREEN phase.
 -}
 renderDepWeightTerminal :: ColorMode -> DepWeightResult -> Text
-renderDepWeightTerminal _colorMode _result =
-    "Dep Weight: (stub)"
+renderDepWeightTerminal _colorMode result =
+    let pkg = unPackageName (dwPackage result)
+        totalW = unModuleCount (dwTotalWeight result)
+        depCnt = dwDependencyCount result
+        header = "Dep Weight for " <> pkg <> ": " <> T.pack (show totalW) <> " module(s) across " <> T.pack (show depCnt) <> " dep(s)\n"
+        rows = T.concat ["  " <> unPackageName p <> ": " <> T.pack (show (unModuleCount m)) <> "\n" | (p, m) <- dwBreakdown result]
+     in header <> rows
 
 {- | Render a 'RippleScoreResult' as terminal text.
 
-RIPPLE_SCORE-EDGE-001: stub placeholder — full rendering in GREEN phase.
+RIPPLE_SCORE-EDGE-001: full rendering — GREEN phase.
 -}
 renderRippleScoreTerminal :: ColorMode -> RippleScoreResult -> Text
-renderRippleScoreTerminal _colorMode _result =
-    "Ripple Score: (stub)"
+renderRippleScoreTerminal _colorMode result =
+    let pkg = unPackageName (rsPackage result)
+        score = unRippleScore (rsScore result)
+        blastCnt = rsBlastRadiusCount result
+        header = "Ripple Score for " <> pkg <> ": " <> T.pack (show score) <> " (blast radius: " <> T.pack (show blastCnt) <> ")\n"
+        rows = T.concat ["  " <> unPackageName p <> ": " <> T.pack (show (unModuleCount m)) <> "\n" | (p, m) <- rsTopContributors result]
+     in header <> rows

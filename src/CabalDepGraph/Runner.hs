@@ -20,32 +20,47 @@ module CabalDepGraph.Runner (
 
 import CabalDepGraph.Cli (CliOptions (..), Command (..))
 import CabalDepGraph.Graph (DepGraph)
+import CabalDepGraph.Lint (checkLint)
 import CabalDepGraph.Output.Html (
     renderBlastRadiusHtml,
     renderDepWeightHtml,
+    renderDepthHtml,
+    renderHubScoreHtml,
+    renderRippleReportHtml,
     renderRippleScoreHtml,
     renderWhyDependsHtml,
  )
 import CabalDepGraph.Output.Json (
     renderBlastRadiusResult,
     renderDepWeightResult,
+    renderDepthResult,
+    renderHubScoreResult,
+    renderRippleReportResult,
     renderRippleScoreResult,
     renderWhyDependsResult,
  )
 import CabalDepGraph.Output.Terminal (
     renderBlastRadiusTerminal,
     renderDepWeightTerminal,
+    renderDepthTerminal,
+    renderHubScoreTerminal,
+    renderRippleReportTerminal,
     renderRippleScoreTerminal,
     renderWhyDependsTerminal,
  )
 import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
 import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Query.DepWeight (depWeight)
+import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
+import CabalDepGraph.Query.HubScore (hubScore, hubScores)
+import CabalDepGraph.Query.RippleReport (rippleReport)
 import CabalDepGraph.Query.RippleScore (rippleScore)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
-import CabalDepGraph.Types (AppError (..))
-import Data.Aeson (Value, encode)
+import CabalDepGraph.Score.Types (HubScoreResult)
+import CabalDepGraph.Types (AppError (..), LintConfig)
+import Data.Aeson (Value, encode, toJSON)
 import Data.Text (Text)
+import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TLE
 import System.Exit (ExitCode (..))
@@ -75,53 +90,131 @@ Returns @Left AppError@ when:
 
 Returns @Right RunResult@ on success; 'rrExitCode' is 'ExitFailure' 1
 when lint thresholds are violated (OUTPUT_MODES-FR-006).
-
-STUB: All JSON branches encode the Aeson Value; terminal/HTML branches use
-stub renderers. Lint gating is not yet wired (returns ExitSuccess always).
 -}
 runOnGraph :: CliOptions -> DepGraph -> Either AppError RunResult
 runOnGraph opts graph =
     case cliCommand opts of
         CmdBlastRadius pkg -> do
             result <- blastRadius graph pkg
-            let txt = renderForFormat (cliOutput opts) $
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderBlastRadiusTerminal NoColor result)
+                            (renderBlastRadiusTerminal cm result)
                             (aesonToText (renderBlastRadiusResult result))
                             (renderBlastRadiusHtml result)
             pure (RunResult txt ExitSuccess)
         CmdWhyDepends src tgt -> do
             result <- whyDepends graph src tgt
-            let txt = renderForFormat (cliOutput opts) $
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderWhyDependsTerminal NoColor result)
+                            (renderWhyDependsTerminal cm result)
                             (aesonToText (renderWhyDependsResult result))
                             (renderWhyDependsHtml result)
             pure (RunResult txt ExitSuccess)
         CmdDepWeight pkg -> do
             result <- depWeight graph pkg
-            let txt = renderForFormat (cliOutput opts) $
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderDepWeightTerminal NoColor result)
+                            (renderDepWeightTerminal cm result)
                             (aesonToText (renderDepWeightResult result))
                             (renderDepWeightHtml result)
             pure (RunResult txt ExitSuccess)
         CmdRippleScore pkg -> do
             result <- rippleScore graph pkg
-            let txt = renderForFormat (cliOutput opts) $
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
                         TripleR
-                            (renderRippleScoreTerminal NoColor result)
+                            (renderRippleScoreTerminal cm result)
                             (aesonToText (renderRippleScoreResult result))
                             (renderRippleScoreHtml result)
+                exitCode = lintExitCode (cliLint opts) graph
+            pure (RunResult txt exitCode)
+        CmdDepth Nothing -> do
+            let result = graphDepth graph
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderDepthTerminal cm result)
+                            (aesonToText (renderDepthResult result))
+                            (renderDepthHtml result)
             pure (RunResult txt ExitSuccess)
-        _ ->
-            -- Remaining commands (depth, hub-score, ripple-report, help) are
-            -- not yet dispatched in this stub.
-            pure (RunResult "cabal-dep-graph: command not yet dispatched" ExitSuccess)
+        CmdDepth (Just pkg) -> do
+            result <- packageDepth graph pkg
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderDepthTerminal cm result)
+                            (aesonToText (renderDepthResult result))
+                            (renderDepthHtml result)
+            pure (RunResult txt ExitSuccess)
+        CmdHubScore Nothing -> do
+            let results = hubScores graph
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (T.unlines (map (renderHubScoreTerminal cm) results))
+                            (aesonToText (renderHubScoreListResult results))
+                            (T.unlines (map renderHubScoreHtml results))
+            pure (RunResult txt ExitSuccess)
+        CmdHubScore (Just pkg) -> do
+            result <- hubScore graph pkg
+            let cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderHubScoreTerminal cm result)
+                            (aesonToText (renderHubScoreResult result))
+                            (renderHubScoreHtml result)
+            pure (RunResult txt ExitSuccess)
+        CmdRippleReport -> do
+            let report = rippleReport graph
+                cm = colorModeOf (cliOutput opts)
+                txt =
+                    renderForFormat (cliOutput opts) $
+                        TripleR
+                            (renderRippleReportTerminal cm report)
+                            (aesonToText (renderRippleReportResult report))
+                            (renderRippleReportHtml report)
+                exitCode = lintExitCode (cliLint opts) graph
+            pure (RunResult txt exitCode)
+        CmdHelp ->
+            pure (RunResult "" ExitSuccess)
+
+------------------------------------------------------------------------
+-- Lint helper
+------------------------------------------------------------------------
+
+{- | Compute the exit code based on an optional 'LintConfig'.
+
+When lint is configured, runs 'rippleReport' on the graph and checks all
+thresholds.  Returns 'ExitFailure' 1 if any violations are found.
+
+OUTPUT_MODES-FR-006
+-}
+lintExitCode :: Maybe LintConfig -> DepGraph -> ExitCode
+lintExitCode Nothing _ = ExitSuccess
+lintExitCode (Just cfg) graph =
+    let report = rippleReport graph
+        violations = checkLint cfg report
+     in if null violations then ExitSuccess else ExitFailure 1
 
 ------------------------------------------------------------------------
 -- Render helpers
 ------------------------------------------------------------------------
+
+-- | Extract the 'ColorMode' from an 'OutputFormat'.
+colorModeOf :: OutputFormat -> ColorMode
+colorModeOf (Terminal cm) = cm
+colorModeOf _ = NoColor
 
 -- | Internal triple of pre-rendered text for each output format.
 data RenderedTriple = TripleR !Text !Text !Text
@@ -135,3 +228,7 @@ renderForFormat Html (TripleR _ _ h) = h
 -- | Encode an Aeson 'Value' to strict 'Text' via UTF-8 lazy ByteString.
 aesonToText :: Value -> Text
 aesonToText v = TL.toStrict (TLE.decodeUtf8 (encode v))
+
+-- | Render a list of 'HubScoreResult' as a JSON array.
+renderHubScoreListResult :: [HubScoreResult] -> Value
+renderHubScoreListResult = toJSON . map renderHubScoreResult
