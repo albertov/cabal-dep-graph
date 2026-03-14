@@ -109,6 +109,8 @@ import CabalDepGraph.Types (
  )
 import Control.Exception (SomeException, evaluate, try)
 import Data.Aeson (Value, encode, object, toJSON, (.=))
+import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.KeyMap as AesonKM
 import Data.Either (partitionEithers)
 import Data.List (isSuffixOf, sortBy)
 import Data.List.NonEmpty (NonEmpty ((:|)))
@@ -118,6 +120,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TLE
+import Data.Time.Format (defaultTimeLocale, formatTime)
 import System.Exit (ExitCode (..))
 import qualified System.IO
 import Prelude hiding (readFile)
@@ -457,6 +460,16 @@ runOnGraphDelta opts baseGraph headGraph =
                                             [ "package" .= unPackageName (rsPackage headResult)
                                             , "score" .= unRippleScore (rsScore headResult)
                                             , "status" .= annotationMarker ann
+                                            , "topContributors"
+                                                .= map
+                                                    ( \(cp, mc) ->
+                                                        object
+                                                            [ "package" .= unPackageName cp
+                                                            , "modules" .= unModuleCount mc
+                                                            , "status" .= annotationMarker ann
+                                                            ]
+                                                    )
+                                                    (rsTopContributors headResult)
                                             ]
                                         )
                                     )
@@ -476,6 +489,16 @@ runOnGraphDelta opts baseGraph headGraph =
                                             [ "package" .= unPackageName (rsPackage baseResult)
                                             , "score" .= unRippleScore (rsScore baseResult)
                                             , "status" .= annotationMarker ann
+                                            , "topContributors"
+                                                .= map
+                                                    ( \(cp, mc) ->
+                                                        object
+                                                            [ "package" .= unPackageName cp
+                                                            , "modules" .= unModuleCount mc
+                                                            , "status" .= annotationMarker ann
+                                                            ]
+                                                    )
+                                                    (rsTopContributors baseResult)
                                             ]
                                         )
                                     )
@@ -839,7 +862,10 @@ renderBlastRadiusDeltaJson r ann =
     blastPackageList :: BlastRadiusResult -> [PackageName]
     blastPackageList res = foldr (:) [] (brPackages res)
 
--- | Render dep-weight delta as JSON, including a "status" marker.
+{- | Render dep-weight delta as JSON, including a "status" marker.
+DELTA_MODE-FR-005 / DELTA_MODE-SC-008: each breakdown entry carries its own
+"status" key (REMOVED for base-only deps, UNCHANGED for deps present in both).
+-}
 renderDepWeightDeltaJson :: DepWeightResult -> DeltaAnnotation -> Value
 renderDepWeightDeltaJson r ann =
     object
@@ -853,6 +879,7 @@ renderDepWeightDeltaJson r ann =
                     object
                         [ "package" .= unPackageName pkg
                         , "modules" .= unModuleCount mc
+                        , "status" .= annotationMarker ann
                         ]
                 )
                 (dwBreakdown r)
@@ -1048,6 +1075,7 @@ runEvolutionCommand ops opts =
                             let annotated = annotateEvolutionStates pts
                              in Right $ case cliOutput opts of
                                     Html -> renderEvolutionHtml annotated
+                                    Json -> renderEvolutionJson annotated
                                     _ -> renderEvolutionSeries annotated
 
 {- | Run the metric for a single revision.
@@ -1158,6 +1186,56 @@ renderEvolutionSeries = T.unlines . map renderPoint
                 (EvolutionRemoved, _) -> sha <> " " <> stateLabel
                 (_, Just v) -> sha <> " " <> stateLabel <> " " <> v
                 (_, Nothing) -> sha <> " " <> stateLabel
+
+{- | Render an evolution series as a JSON object.
+
+EVOLUTION_MODE-FR-005 / EVOLUTION_MODE-SC-008:
+Produces @{"timeSeries": [...]}@ where each element contains:
+  * @"commit"@ – the commit SHA as a String.
+  * @"date"@ – the commit timestamp as an ISO-8601 string.
+  * Zero or more numeric metric fields extracted from the point value.
+
+Numeric fields are extracted by decoding the value text as JSON and collecting
+all leaf 'Number' values from the resulting object (flattened by key name).
+For ABSENT and REMOVED states, no metric fields are included.
+-}
+renderEvolutionJson :: [EvolutionPoint (EvolutionValue Text)] -> Text
+renderEvolutionJson pts =
+    aesonToText $
+        object
+            [ "timeSeries" .= map renderJsonPoint pts
+            ]
+  where
+    renderJsonPoint :: EvolutionPoint (EvolutionValue Text) -> Value
+    renderJsonPoint pt =
+        let sha = unCommitSHA (epCommit pt)
+            dateStr = T.pack (formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ" (epDate pt))
+            ev = epValue pt
+            baseFields = ["commit" .= sha, "date" .= dateStr]
+            metricFields = maybe [] extractNumericFields (evValue ev)
+         in object (baseFields <> metricFields)
+
+    -- \| Decode the value text as JSON and collect all leaf Number values,
+    -- using the key name of each field (last segment for nested values).
+    extractNumericFields :: Text -> [(Aeson.Key, Aeson.Value)]
+    extractNumericFields txt =
+        case Aeson.decode (TLE.encodeUtf8 (TL.fromStrict txt)) of
+            Nothing -> []
+            Just (Aeson.Object km) -> collectNumbers km
+            Just n@(Aeson.Number _) -> [("metric", n)]
+            Just _ -> []
+
+    collectNumbers :: AesonKM.KeyMap Aeson.Value -> [(Aeson.Key, Aeson.Value)]
+    collectNumbers km =
+        [ (k, n)
+        | (k, n@(Aeson.Number _)) <- AesonKM.toList km
+        ]
+            <> concatMap
+                ( \(_, v) -> case v of
+                    Aeson.Object nested -> collectNumbers nested
+                    _ -> []
+                )
+                (AesonKM.toList km)
 
 -- | Build the dependency graph at a given revision in IO.
 buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
