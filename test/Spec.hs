@@ -4467,10 +4467,10 @@ spec = describe "CabalDepGraph scaffold" $ do
                     -- RIPPLE_REPORT-SC-001: all columns populated — name included
                     let expectedNames =
                             Set.fromList $
-                                map mkPackageName $
-                                    map T.pack $
-                                        ["chain-01", "chain-02", "chain-03", "chain-04", "chain-05", "chain-06", "chain-07"]
-                                            ++ ["extra-" <> pad2 i | i <- [1 .. 13 :: Int]]
+                                map (mkPackageName . T.pack)
+                                    ( ["chain-01", "chain-02", "chain-03", "chain-04", "chain-05", "chain-06", "chain-07"]
+                                        ++ ["extra-" <> pad2 i | i <- [1 .. 13 :: Int]]
+                                    )
                         actualNames = Set.fromList (map rrName rows)
                     actualNames `shouldBe` expectedNames
                     -- FR-001: ordering is non-increasing by ripple score
