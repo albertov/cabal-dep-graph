@@ -88,7 +88,10 @@ benchmark cabal-dep-graph-bench
   type:           exitcode-stdio-1.0
   hs-source-dirs: bench
   main-is:        Main.hs
+  other-modules:  Fixtures
   build-depends:
     , base            >=4.17 && <5
     , cabal-dep-graph
-    , criterion       >=1.6 && <2
+    , containers      >=0.6  && <1
+    , criterion       >=1.6  && <2
+    , text            >=1.2  && <3
