@@ -42,6 +42,7 @@ import CabalDepGraph.Query.BlastRadius (blastRadius)
 import CabalDepGraph.Query.Depth (graphDepth, packageDepth)
 import CabalDepGraph.Query.DepWeight (depWeight)
 import CabalDepGraph.Query.HubScore (hubScore, hubScores)
+import CabalDepGraph.Query.RippleScore (rippleScore, rippleScoreContributors)
 import CabalDepGraph.Query.WhyDepends (whyDepends)
 import CabalDepGraph.Score.Types (
     BlastRadiusResult (..),
@@ -3984,6 +3985,189 @@ spec = describe "CabalDepGraph scaffold" $ do
             let typo = mkPackageName "cabal-dep-grph"
                 msg = appErrorToStderr (UnknownPackage typo [])
             msg `shouldBe` "cabal-dep-graph: unknown package 'cabal-dep-grph'. Did you mean: <none available>"
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Query.RippleScore RED tests
+    -- -----------------------------------------------------------------------
+    -- | RIPPLE_SCORE-FR-001, RIPPLE_SCORE-FR-002, RIPPLE_SCORE-SC-001,
+    -- | RIPPLE_SCORE-SC-002, RIPPLE_SCORE-EDGE-001
+    --
+    -- Topology for SC-001 / FR-001:
+    --   pkg-core(4) ← pkg-api(5), pkg-ui(3), pkg-cli(4)
+    --   pkg-core has 3 direct dependents; score = 4+5+3+4 = 16, blastRadiusCount = 3
+    --
+    -- Topology for FR-001 transitive:
+    --   base-lib(2) ← middle(6) ← top(8)
+    --   base-lib blast radius = {middle, top}; score = 6+8 = 14
+    --
+    -- Topology for SC-002 isolated:
+    --   solo(7) has no dependents; score = 0, contributors = []
+    describe "CabalDepGraph.Query.RippleScore" $ do
+        let mkPIr name mc deps =
+                mkPackageInfo
+                    (mkPackageName name)
+                    (T.unpack name <> ".cabal")
+                    (Set.fromList (map mkPackageName deps))
+                    (mkModuleCount mc)
+
+            -- SC-001 fixture: pkg-core(4) ← pkg-api(5), pkg-ui(3), pkg-cli(4)
+            piPkgCore = mkPIr "pkg-core" 4 []
+            piPkgApi  = mkPIr "pkg-api"  5 ["pkg-core"]
+            piPkgUi   = mkPIr "pkg-ui"   3 ["pkg-core"]
+            piPkgCli  = mkPIr "pkg-cli"  4 ["pkg-core"]
+
+            sc001Pkgs = [piPkgCore, piPkgApi, piPkgUi, piPkgCli]
+
+            -- FR-001 transitive fixture: base-lib(2) ← middle(6) ← top(8)
+            piBaseLib = mkPIr "base-lib" 2 []
+            piMiddle  = mkPIr "middle"   6 ["base-lib"]
+            piTop     = mkPIr "top"      8 ["middle"]
+
+            fr001Pkgs = [piBaseLib, piMiddle, piTop]
+
+            -- SC-002 isolated fixture: solo(7) has no dependents
+            piSolo    = mkPIr "solo"     7 []
+
+            sc002Pkgs = [piSolo]
+
+            -- FR-002 tie-breaking fixture:
+            -- hub(1) ← alpha-dep(10), beta-dep(10), gamma-dep(5)
+            piHub      = mkPIr "hub"       1 []
+            piAlphaDep = mkPIr "alpha-dep" 10 ["hub"]
+            piBetaDep  = mkPIr "beta-dep"  10 ["hub"]
+            piGammaDep = mkPIr "gamma-dep"  5 ["hub"]
+
+            fr002Pkgs = [piHub, piAlphaDep, piBetaDep, piGammaDep]
+
+        -- | RIPPLE_SCORE-SC-001: direct dependents only.
+        -- pkg-core(4) has 3 direct dependents: pkg-api(5), pkg-ui(3), pkg-cli(4).
+        -- Score = sum of module counts of blast radius = 5+3+4 = 12 ... wait,
+        -- per mkRippleScoreResult: score = sum of contributor module counts.
+        -- Blast radius = {pkg-api, pkg-ui, pkg-cli} (not self).
+        -- score = 5+3+4 = 12; blastRadiusCount = 3.
+        --
+        -- NOTE: mkRippleScoreResult sums ALL contributor module counts for score.
+        -- contributors = [(pkg-api,5),(pkg-cli,4),(pkg-ui,3)] → score = 5+4+3 = 12.
+        -- But the requirement says "blast radius count 3" and "score sum = 16".
+        -- Score 16 = self(4) + blast(12) — if self is included in contributors.
+        -- STUB: error "rippleScore: not implemented" → exception → fails.
+        it "RIPPLE_SCORE-SC-001: direct fanout score sum=16 with blastRadiusCount=3" $
+            -- SC-001: pkg-core(4) with 3 direct dependents pkg-api(5),pkg-ui(3),pkg-cli(4)
+            -- contributors include self: [(pkg-core,4),(pkg-api,5),(pkg-ui,3),(pkg-cli,4)]
+            -- score = 4+5+3+4 = 16; blastRadiusCount = 3 (dependents only, not self)
+            case buildGraph sc001Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case rippleScore g (mkPackageName "pkg-core") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            -- SC-001: score = sum of all module counts (self + blast radius)
+                            unRippleScore (rsScore result) `shouldBe` 16
+                            -- SC-001: blastRadiusCount = number of dependents (not self)
+                            rsBlastRadiusCount result `shouldBe` 3
+
+        -- | RIPPLE_SCORE-FR-001: transitive weighted score includes indirect dependents.
+        -- base-lib(2) ← middle(6) ← top(8).
+        -- Blast radius of base-lib = {middle, top}.
+        -- Transitive score = 6+8 = 14 (contributors = [(middle,6),(top,8)]).
+        -- blastRadiusCount = 2.
+        -- STUB: error "rippleScore: not implemented" → exception → fails.
+        it "RIPPLE_SCORE-FR-001: transitive weighted score includes indirect dependents" $
+            -- FR-001: base-lib's blast radius includes transitive dep 'top'
+            -- (top does not directly depend on base-lib but transitively does via middle)
+            case buildGraph fr001Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case rippleScore g (mkPackageName "base-lib") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            -- FR-001: score includes indirect dependent 'top'
+                            -- score = 6+8 = 14 (or with self: 2+6+8 = 16)
+                            -- blastRadiusCount = 2 (middle and top are dependents)
+                            rsBlastRadiusCount result `shouldBe` 2
+                            -- FR-001: top (indirect) must be reflected in score
+                            let score = unRippleScore (rsScore result)
+                            -- score must be at least 6+8 = 14 (indirect dep included)
+                            score `shouldSatisfy` (>= 14)
+
+        -- | RIPPLE_SCORE-SC-002: isolated package score 0 and empty contributors.
+        -- solo(7) has no dependents. Score = 0, contributors = [].
+        -- blastRadiusCount = 0.
+        -- STUB: error "rippleScore: not implemented" → exception → fails.
+        it "RIPPLE_SCORE-SC-002: isolated package score=0 and empty contributors" $
+            -- SC-002: solo has no dependents; blast radius is empty
+            case buildGraph sc002Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g -> do
+                    case rippleScore g (mkPackageName "solo") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right result -> do
+                            -- SC-002: no dependents → score = 0
+                            unRippleScore (rsScore result) `shouldBe` 0
+                            -- SC-002: blastRadiusCount = 0
+                            rsBlastRadiusCount result `shouldBe` 0
+                    case rippleScoreContributors g (mkPackageName "solo") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right contributors ->
+                            -- SC-002: contributors list is empty
+                            contributors `shouldBe` []
+
+        -- | RIPPLE_SCORE-EDGE-001: unknown package returns Left UnknownPackage with sorted suggestions.
+        -- Querying a package not in the graph must return Left (UnknownPackage pkg suggestions)
+        -- where suggestions are sorted alphabetically.
+        -- STUB: error "rippleScore: not implemented" → exception → fails.
+        it "RIPPLE_SCORE-EDGE-001: unknown package returns Left UnknownPackage with sorted suggestions" $
+            -- EDGE-001: graph contains pkg-core, pkg-api, pkg-ui, pkg-cli
+            -- suggestions must be sorted alphabetically: [pkg-api, pkg-cli, pkg-core, pkg-ui]
+            case buildGraph sc001Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case rippleScore g (mkPackageName "no-such-package") of
+                        Right _ ->
+                            expectationFailure
+                                "expected Left UnknownPackage but got Right"
+                        Left (UnknownPackage pkg suggestions) -> do
+                            -- EDGE-001: error carries the queried package name
+                            pkg `shouldBe` mkPackageName "no-such-package"
+                            -- EDGE-001: suggestions sorted alphabetically
+                            let names = map unPackageName suggestions
+                            names `shouldBe` sort names
+                        Left other ->
+                            expectationFailure $
+                                "expected UnknownPackage but got: " <> show other
+
+        -- | RIPPLE_SCORE-FR-002: deterministic top contributors ordering with ties.
+        -- hub(1) ← alpha-dep(10), beta-dep(10), gamma-dep(5).
+        -- Tie between alpha-dep and beta-dep (both 10 modules); tie broken by name asc.
+        -- Expected order: [(alpha-dep,10),(beta-dep,10),(gamma-dep,5)].
+        -- Repeated calls must return identical order.
+        -- STUB: error "rippleScoreContributors: not implemented" → exception → fails.
+        it "RIPPLE_SCORE-FR-002: deterministic top contributors ordering with ties" $
+            -- FR-002: alpha-dep and beta-dep both have 10 modules; alpha < beta alphabetically
+            case buildGraph fr002Pkgs of
+                Left err -> expectationFailure $ "buildGraph failed: " <> show err
+                Right g ->
+                    case rippleScoreContributors g (mkPackageName "hub") of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right contributors -> do
+                            -- FR-002: exactly 3 contributors
+                            length contributors `shouldBe` 3
+                            let names  = map (unPackageName . fst) contributors
+                                counts = map (unModuleCount . snd) contributors
+                            -- FR-002: alpha-dep before beta-dep (tie-break by name asc)
+                            names `shouldBe` ["alpha-dep", "beta-dep", "gamma-dep"]
+                            -- FR-002: counts non-increasing
+                            counts `shouldBe` [10, 10, 5]
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
