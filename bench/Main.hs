@@ -7,15 +7,17 @@
 -- Each benchmark adapter reduces its result to a scalar @Int@ so
 -- Criterion can force the work without requiring 'NFData' instances on
 -- result types.
+--
+-- Fixtures are constructed in 'IO' via 'mkSyntheticGraph'; any
+-- construction failure is reported to stderr via 'die' before
+-- benchmarks run.
 module Main (main) where
 
 import Fixtures (
     SyntheticGraph (..),
-    graph128,
-    graph256,
-    graph64,
     leafPkg,
     midPkg,
+    mkSyntheticGraph,
     rootPkg,
  )
 import CabalDepGraph.Graph (DepGraph)
@@ -39,30 +41,40 @@ import CabalDepGraph.Score.Types (
  )
 import CabalDepGraph.Types (PackageName, unModuleCount)
 import Criterion.Main
+import qualified Data.Text as T
+import System.Exit (die)
 
 ------------------------------------------------------------------------
 -- Entry point
 ------------------------------------------------------------------------
 
 main :: IO ()
-main =
+main = do
+    fs <- loadFixtures
     defaultMain
-        [ bgroup "blast-radius" (blastRadiusGroup <$> fixtures)
-        , bgroup "why-depends" (whyDependsGroup <$> fixtures)
-        , bgroup "dep-weight" (depWeightGroup <$> fixtures)
-        , bgroup "depth-graph" (graphDepthGroup <$> fixtures)
-        , bgroup "depth-package" (packageDepthGroup <$> fixtures)
-        , bgroup "hub-score" (hubScoreGroup <$> fixtures)
-        , bgroup "ripple-score" (rippleScoreGroup <$> fixtures)
-        , bgroup "ripple-report" (rippleReportGroup <$> fixtures)
+        [ bgroup "blast-radius" (blastRadiusGroup <$> fs)
+        , bgroup "why-depends" (whyDependsGroup <$> fs)
+        , bgroup "dep-weight" (depWeightGroup <$> fs)
+        , bgroup "depth-graph" (graphDepthGroup <$> fs)
+        , bgroup "depth-package" (packageDepthGroup <$> fs)
+        , bgroup "hub-score" (hubScoreGroup <$> fs)
+        , bgroup "ripple-score" (rippleScoreGroup <$> fs)
+        , bgroup "ripple-report" (rippleReportGroup <$> fs)
         ]
 
 ------------------------------------------------------------------------
--- Fixture registry
+-- Fixture construction at IO boundary
 ------------------------------------------------------------------------
 
-fixtures :: [SyntheticGraph]
-fixtures = [graph64, graph128, graph256]
+-- | Build all benchmark fixtures, failing fast with a clear stderr
+-- message if any fixture cannot be constructed.
+loadFixtures :: IO [SyntheticGraph]
+loadFixtures = mapM loadOne [64, 128, 256]
+  where
+    loadOne n = case mkSyntheticGraph n of
+        Right sg -> pure sg
+        Left err ->
+            die ("benchmark fixture construction failed (n=" <> show n <> "): " <> T.unpack err)
 
 ------------------------------------------------------------------------
 -- Benchmark groups (one group per query, parameterised by fixture)
