@@ -231,7 +231,14 @@ whyDependsPlain result =
         numberedPaths = zip [(1 :: Int) ..] (wdPaths result)
         renderPath (n, path) =
             "  Path " <> T.pack (show n) <> ": " <> joinPath (map unPackageName path) <> "\n"
-     in header <> T.concat (map renderPath numberedPaths)
+        truncationNotice =
+            if wdTruncated result && wdTruncatedCount result > 0
+                then
+                    "  ("
+                        <> T.pack (show (wdTruncatedCount result))
+                        <> " additional paths truncated)\n"
+                else ""
+     in header <> T.concat (map renderPath numberedPaths) <> truncationNotice
 
 -- | Color why-depends rendering with box-drawing structure.
 whyDependsColor :: WhyDependsResult -> Text
@@ -250,8 +257,22 @@ whyDependsColor result =
         headerLine = withAnsi ansiBoldCyan "│" <> withAnsi ansiBoldYellow (padRight w headerContent) <> withAnsi ansiBoldCyan "│" <> "\n"
         midBorder = withAnsi ansiBoldCyan (boxMid w) <> "\n"
         pathLines = T.concat (map renderPath numberedPaths)
+        truncationLine =
+            if wdTruncated result && wdTruncatedCount result > 0
+                then
+                    withAnsi ansiBoldCyan "│"
+                        <> withAnsi ansiBoldYellow
+                            ( padRight w
+                                ( "  "
+                                    <> T.pack (show (wdTruncatedCount result))
+                                    <> " additional paths truncated"
+                                )
+                            )
+                        <> withAnsi ansiBoldCyan "│"
+                        <> "\n"
+                else ""
         bottomBorder = withAnsi ansiBoldCyan (boxBottom w) <> "\n"
-     in topBorder <> headerLine <> midBorder <> pathLines <> bottomBorder
+     in topBorder <> headerLine <> midBorder <> pathLines <> truncationLine <> bottomBorder
 
 {- | Render a 'DepthResult' as plain or ANSI-colored terminal text.
 

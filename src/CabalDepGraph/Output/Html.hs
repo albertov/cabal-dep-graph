@@ -167,6 +167,14 @@ renderWhyDependsHtml result =
                 " &#8594; "
                 (map (escapeHtml . unPackageName) path)
             <> "</li>\n"
+    truncationNotice =
+        if wdTruncated result && wdTruncatedCount result > 0
+            then
+                "<p><em>"
+                    <> showT (wdTruncatedCount result)
+                    <> " additional paths truncated"
+                    <> "</em></p>\n"
+            else ""
     body =
         "<h1>Why Depends</h1>\n"
             <> "<dl>\n"
@@ -182,6 +190,7 @@ renderWhyDependsHtml result =
                     "<ol>\n"
                         <> T.concat (map renderPath paths)
                         <> "</ol>\n"
+                        <> truncationNotice
 
 {- | Render a 'DepthResult' as self-contained HTML markup.
 
