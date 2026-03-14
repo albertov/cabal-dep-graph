@@ -4,6 +4,7 @@ import CabalDepGraph (scaffoldReady)
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphAtRev)
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs)
+import CabalDepGraph.Delta (Edge, edgeAnnotations, metricDeltaFor)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Git (GitOps (..), mkGitOps)
 import CabalDepGraph.Git qualified as Git
@@ -4283,6 +4284,191 @@ spec = describe "CabalDepGraph scaffold" $ do
                             names `shouldBe` ["alpha-dep", "beta-dep", "gamma-dep"]
                             -- FR-002: counts non-increasing
                             counts `shouldBe` [10, 10, 5]
+
+    -- -----------------------------------------------------------------------
+    -- CabalDepGraph.Delta RED tests
+    -- -----------------------------------------------------------------------
+    describe "CabalDepGraph.Delta" $ do
+        -- \| DELTA_MODE-SC-007: an edge that exists in the head graph but not
+        -- the base graph must be annotated 'New'.
+        -- RED: stub raises error "edgeAnnotations: not implemented" → exception
+        -- → hspec reports failure before shouldBe is reached.
+        it "DELTA_MODE-SC-007: added edge annotated New" $ do
+            -- Base graph: pkg-a and pkg-b with no edges between them.
+            -- Head graph: pkg-b depends on pkg-a (new edge).
+            let pkgA_base =
+                    mkPackageInfo
+                        (mkPackageName "pkg-a")
+                        "pkg-a.cabal"
+                        Set.empty
+                        (mkModuleCount 0)
+                pkgB_noEdge =
+                    mkPackageInfo
+                        (mkPackageName "pkg-b")
+                        "pkg-b.cabal"
+                        Set.empty
+                        (mkModuleCount 0)
+                pkgB_withEdge =
+                    mkPackageInfo
+                        (mkPackageName "pkg-b")
+                        "pkg-b.cabal"
+                        (Set.singleton (mkPackageName "pkg-a"))
+                        (mkModuleCount 0)
+            case (buildGraph [pkgA_base, pkgB_noEdge], buildGraph [pkgA_base, pkgB_withEdge]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) -> do
+                    -- DELTA_MODE-SC-007: edge (pkg-b, pkg-a) is New in head
+                    let anns = edgeAnnotations baseGraph headGraph
+                        newEdge = (mkPackageName "pkg-b", mkPackageName "pkg-a")
+                    Map.lookup newEdge anns `shouldBe` Just New
+
+        -- \| DELTA_MODE-SC-008: an edge that exists in the base graph but not
+        -- the head graph must be annotated 'Removed'.
+        -- RED: stub raises error "edgeAnnotations: not implemented" → exception.
+        it "DELTA_MODE-SC-008: removed edge annotated Removed" $ do
+            -- Base graph: pkg-y depends on pkg-x (edge present).
+            -- Head graph: pkg-y has no internal deps (edge gone).
+            let pkgX =
+                    mkPackageInfo
+                        (mkPackageName "pkg-x")
+                        "pkg-x.cabal"
+                        Set.empty
+                        (mkModuleCount 0)
+                pkgY_withEdge =
+                    mkPackageInfo
+                        (mkPackageName "pkg-y")
+                        "pkg-y.cabal"
+                        (Set.singleton (mkPackageName "pkg-x"))
+                        (mkModuleCount 0)
+                pkgY_noEdge =
+                    mkPackageInfo
+                        (mkPackageName "pkg-y")
+                        "pkg-y.cabal"
+                        Set.empty
+                        (mkModuleCount 0)
+            case (buildGraph [pkgX, pkgY_withEdge], buildGraph [pkgX, pkgY_noEdge]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) -> do
+                    -- DELTA_MODE-SC-008: edge (pkg-y, pkg-x) is Removed in head
+                    let anns = edgeAnnotations baseGraph headGraph
+                        removedEdge = (mkPackageName "pkg-y", mkPackageName "pkg-x")
+                    Map.lookup removedEdge anns `shouldBe` Just Removed
+
+        -- \| DELTA_MODE-SC-009: ripple-score metric delta returns
+        -- (Delta baseVal headVal, headVal - baseVal, Changed) with expected values.
+        --
+        -- Graph setup:
+        --   Base:  pkg-core (5 mod), pkg-app (3 mod, deps: pkg-core)
+        --          rippleScore pkg-core = blast_radius = {pkg-app} → score = 3
+        --   Head:  same + pkg-extra (4 mod, deps: pkg-core)
+        --          rippleScore pkg-core = {pkg-app, pkg-extra} → score = 7
+        --
+        -- Expected: Right (Delta{deltaBase=3, deltaHead=7}, 4, Changed)
+        --
+        -- RED: stub raises error "metricDeltaFor: not implemented" → exception.
+        it "DELTA_MODE-SC-009: ripple-score delta produces (Delta 3 7, 4, Changed)" $ do
+            let pkgCore =
+                    mkPackageInfo
+                        (mkPackageName "pkg-core")
+                        "pkg-core.cabal"
+                        Set.empty
+                        (mkModuleCount 5)
+                pkgApp =
+                    mkPackageInfo
+                        (mkPackageName "pkg-app")
+                        "pkg-app.cabal"
+                        (Set.singleton (mkPackageName "pkg-core"))
+                        (mkModuleCount 3)
+                pkgExtra =
+                    mkPackageInfo
+                        (mkPackageName "pkg-extra")
+                        "pkg-extra.cabal"
+                        (Set.singleton (mkPackageName "pkg-core"))
+                        (mkModuleCount 4)
+            case (buildGraph [pkgCore, pkgApp], buildGraph [pkgCore, pkgApp, pkgExtra]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) -> do
+                    -- DELTA_MODE-SC-009: ripple metric extracts the Int score
+                    let rippleMetric g p =
+                            fmap (unRippleScore . rsScore) (rippleScore g p)
+                        target = mkPackageName "pkg-core"
+                    case metricDeltaFor target rippleMetric baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right (delta, diff, ann) -> do
+                            -- DELTA_MODE-SC-009: base value = 3, head value = 7
+                            deltaBase delta `shouldBe` 3
+                            deltaHead delta `shouldBe` 7
+                            -- DELTA_MODE-SC-009: signed change = 4
+                            diff `shouldBe` 4
+                            -- DELTA_MODE-SC-009: annotation is Changed (values differ)
+                            ann `shouldBe` Changed
+
+        -- \| dep-weight delta: changed metric returns (Delta 10 13, 3, Changed).
+        --
+        -- Graph setup:
+        --   Base:  pkg-lib (6 mod, deps: pkg-util), pkg-util (4 mod)
+        --          depWeight pkg-lib = 6 + 4 = 10
+        --   Head:  same + pkg-extra (3 mod, no deps); pkg-lib also depends on pkg-extra
+        --          depWeight pkg-lib = 6 + 4 + 3 = 13
+        --
+        -- Expected: Right (Delta{deltaBase=10, deltaHead=13}, 3, Changed)
+        --
+        -- RED: stub raises error "metricDeltaFor: not implemented" → exception.
+        it "DELTA_MODE-SC-009: dep-weight delta produces (Delta 10 13, 3, Changed)" $ do
+            let pkgUtil =
+                    mkPackageInfo
+                        (mkPackageName "pkg-util")
+                        "pkg-util.cabal"
+                        Set.empty
+                        (mkModuleCount 4)
+                pkgExtraDw =
+                    mkPackageInfo
+                        (mkPackageName "pkg-extra-dw")
+                        "pkg-extra-dw.cabal"
+                        Set.empty
+                        (mkModuleCount 3)
+                pkgLibBase =
+                    mkPackageInfo
+                        (mkPackageName "pkg-lib")
+                        "pkg-lib.cabal"
+                        (Set.singleton (mkPackageName "pkg-util"))
+                        (mkModuleCount 6)
+                pkgLibHead =
+                    mkPackageInfo
+                        (mkPackageName "pkg-lib")
+                        "pkg-lib.cabal"
+                        ( Set.fromList
+                            [ mkPackageName "pkg-util"
+                            , mkPackageName "pkg-extra-dw"
+                            ]
+                        )
+                        (mkModuleCount 6)
+            case (buildGraph [pkgUtil, pkgLibBase], buildGraph [pkgUtil, pkgExtraDw, pkgLibHead]) of
+                (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
+                (_, Left e) -> expectationFailure $ "head buildGraph failed: " <> show e
+                (Right baseGraph, Right headGraph) -> do
+                    -- dep-weight metric extracts totalWeight as an Int
+                    let dwMetric g p =
+                            fmap (unModuleCount . dwTotalWeight) (depWeight g p)
+                        target = mkPackageName "pkg-lib"
+                    case metricDeltaFor target dwMetric baseGraph headGraph of
+                        Left err ->
+                            expectationFailure $
+                                "expected Right but got Left: " <> show err
+                        Right (delta, diff, ann) -> do
+                            -- base depWeight pkg-lib = 6 + 4 = 10
+                            deltaBase delta `shouldBe` 10
+                            -- head depWeight pkg-lib = 6 + 4 + 3 = 13
+                            deltaHead delta `shouldBe` 13
+                            -- signed change = 3
+                            diff `shouldBe` 3
+                            -- values differ → Changed
+                            ann `shouldBe` Changed
 
 {- | Capture everything written to 'stderr' during the execution of @action@.
 

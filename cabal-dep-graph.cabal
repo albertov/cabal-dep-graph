@@ -24,6 +24,7 @@ library
     CabalDepGraph.Build
     CabalDepGraph.CabalParser
     CabalDepGraph.Cli
+    CabalDepGraph.Delta
     CabalDepGraph.Error
     CabalDepGraph.Git
     CabalDepGraph.Graph
