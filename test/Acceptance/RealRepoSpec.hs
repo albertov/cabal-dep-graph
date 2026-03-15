@@ -11,6 +11,7 @@ import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
 import CabalDepGraph.Types (
     DeltaRange (..),
     EvolutionRange (..),
+    defaultDiscoveryScope,
     mkPackageName,
     mkRev,
  )
@@ -117,6 +118,7 @@ spec =
                             , cliEvolution = Nothing
                             , cliOutput = Terminal NoColor
                             , cliLint = Nothing
+                            , cliDiscoveryScope = defaultDiscoveryScope
                             }
 
                 -- cabal-graph-9mb.4.5: RED stub always returns Left.
@@ -158,6 +160,7 @@ spec =
                                         }
                             , cliOutput = Json
                             , cliLint = Nothing
+                            , cliDiscoveryScope = defaultDiscoveryScope
                             }
 
                 -- cabal-graph-9mb.4.5: RED stub always returns Left.

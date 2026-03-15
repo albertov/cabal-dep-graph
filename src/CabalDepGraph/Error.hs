@@ -11,7 +11,7 @@ module CabalDepGraph.Error (
     printAppErrorAndExit,
 ) where
 
-import CabalDepGraph.Types (AppError (..), unPackageName, unRev)
+import CabalDepGraph.Types (AppError (..), DiscoveryScope (..), unPackageName, unRev)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -62,6 +62,15 @@ appErrorToStderr err = stderrPrefix <> body
             "lint requires at least one threshold flag"
         EvolutionNotSupported feature ->
             "evolution not supported: " <> feature
+        NoEligibleCabalFiles scope ->
+            "no eligible .cabal files after applying discovery scope filters"
+                <> ". Includes: "
+                <> renderPatterns (dsInclude scope)
+                <> ". Excludes: "
+                <> renderPatterns (dsExclude scope)
+
+    renderPatterns [] = "(none)"
+    renderPatterns ps = T.intercalate ", " ps
 
 -- | Every 'AppError' maps to 'ExitFailure' 1.
 appErrorToExitCode :: AppError -> ExitCode

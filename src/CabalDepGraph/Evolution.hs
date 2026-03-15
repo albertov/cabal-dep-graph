@@ -11,6 +11,7 @@ import CabalDepGraph.Graph (DepGraph)
 import CabalDepGraph.Types (
     AppError (GitError),
     CommitSHA,
+    DiscoveryScope,
     EvolutionPoint (..),
     EvolutionRange (..),
     Rev,
@@ -37,10 +38,11 @@ per-revision graph build fails.
 withEvolution ::
     (Show e) =>
     GitOps (Either e) ->
+    DiscoveryScope ->
     EvolutionRange ->
     (DepGraph -> a) ->
     Either AppError [EvolutionPoint a]
-withEvolution ops range metric = do
+withEvolution ops scope range metric = do
     commits <-
         first (GitError . T.pack . show) $
             logCabalCommits ops (erFrom range) (erTo range)
@@ -48,7 +50,8 @@ withEvolution ops range metric = do
   where
     buildPoint (sha, ts) = do
         let rev = mkRev (unCommitSHA sha)
-        gbr <- buildGraphAtRev ops rev
+        -- DISCOVERY_SCOPE-FR-003 / DISCOVERY_SCOPE-SC-006: same scope at every revision
+        gbr <- buildGraphAtRev ops scope rev
         let value = metric (gbrGraph gbr)
         pure (EvolutionPoint sha ts value)
 

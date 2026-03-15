@@ -26,6 +26,7 @@ library
     CabalDepGraph.Build
     CabalDepGraph.CabalParser
     CabalDepGraph.Cli
+    CabalDepGraph.Discovery
     CabalDepGraph.Delta
     CabalDepGraph.Error
     CabalDepGraph.Evolution
@@ -52,6 +53,7 @@ library
     , base                 >=4.17   && <5
     , bytestring           >=0.11   && <1
     , Cabal-syntax         >=3.12   && <4
+    , Glob                 >=0.10   && <1
     , containers           >=0.6    && <1
     , directory            >=1.3    && <2
     , file-embed           >=0.0.15 && <1

@@ -18,12 +18,14 @@ module CabalDepGraph.App (
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), renderHelpText)
+import CabalDepGraph.Discovery (filterDiscoveryScope)
 import CabalDepGraph.Git (GitOps (..), mkGitOps, mkGitOpsInDir)
 import CabalDepGraph.Graph (buildGraph)
 import CabalDepGraph.Runner (RunResult (..), runEvolutionCommand, runOnGraph, runOnGraphDelta)
 import CabalDepGraph.Types (
     AppError (..),
     DeltaRange (..),
+    DiscoveryScope,
     PackageInfo,
     ParseError,
     Rev,
@@ -100,22 +102,25 @@ runCliOptionsWithOpsResult ops opts =
                     Right txt -> Right (RunResult txt ExitSuccess)
             Nothing -> case cliDelta opts of
                 Just dr -> do
+                    let scope = cliDiscoveryScope opts
                     revsResult <- resolveDeltaRangeIO ops dr
                     case revsResult of
                         Left err -> pure (Left err)
                         Right (baseRev, headRev) -> do
-                            baseGbrResult <- buildGraphAtRevIO ops baseRev
+                            -- DISCOVERY_SCOPE-SC-005: same filters for both delta endpoints
+                            baseGbrResult <- buildGraphAtRevIO ops scope baseRev
                             case baseGbrResult of
                                 Left err -> pure (Left err)
                                 Right baseGbr -> do
-                                    headGbrResult <- buildGraphAtRevIO ops headRev
+                                    headGbrResult <- buildGraphAtRevIO ops scope headRev
                                     case headGbrResult of
                                         Left err -> pure (Left err)
                                         Right headGbr ->
                                             pure $
                                                 runOnGraphDelta opts (gbrGraph baseGbr) (gbrGraph headGbr)
                 Nothing -> do
-                    gbrResult <- buildGraphAtRevIO ops (mkRev "HEAD")
+                    let scope = cliDiscoveryScope opts
+                    gbrResult <- buildGraphAtRevIO ops scope (mkRev "HEAD")
                     case gbrResult of
                         Left err -> pure (Left err)
                         Right gbr ->
@@ -127,26 +132,35 @@ runCliOptionsWithOpsResult ops opts =
 
 {- | Build the dependency graph at an explicit revision using the production
 'GitOps IO', converting any exception to 'GitError'.
+
+DISCOVERY_SCOPE-FR-001 / DISCOVERY_SCOPE-FR-003: applies scope filtering
+in-process after .cabal extension filtering.
 -}
-buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
-buildGraphAtRevIO ops rev = do
+buildGraphAtRevIO :: GitOps IO -> DiscoveryScope -> Rev -> IO (Either AppError GraphBuildResult)
+buildGraphAtRevIO ops scope rev = do
     filesResult <- tryGit (listFiles ops rev)
     case filesResult of
         Left err -> pure (Left err)
         Right allFiles -> do
             let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
-            readResults <- mapM (readAndParseIO ops rev) cabalPaths
-            case sequence readResults of
-                Left err -> pure (Left err)
-                Right perFile -> do
-                    let (parseErrors, pkgs) = partitionEithers perFile
-                    case buildGraph pkgs of
+            -- DISCOVERY_SCOPE-FR-001 / SC-003 / SC-015: apply scope in-process
+            let scopedPaths = filterDiscoveryScope scope cabalPaths
+            -- DISCOVERY_SCOPE-EDGE-001: empty scope error
+            case (cabalPaths, scopedPaths) of
+                (_ : _, []) -> pure (Left (NoEligibleCabalFiles scope))
+                _ -> do
+                    readResults <- mapM (readAndParseIO ops rev) scopedPaths
+                    case sequence readResults of
                         Left err -> pure (Left err)
-                        Right graph -> do
-                            let report = case parseErrors of
-                                    [] -> ParseClean
-                                    e : es -> ParseWithErrors (e :| es)
-                            pure (Right (GraphBuildResult graph cabalPaths report))
+                        Right perFile -> do
+                            let (parseErrors, pkgs) = partitionEithers perFile
+                            case buildGraph pkgs of
+                                Left err -> pure (Left err)
+                                Right graph -> do
+                                    let report = case parseErrors of
+                                            [] -> ParseClean
+                                            e : es -> ParseWithErrors (e :| es)
+                                    pure (Right (GraphBuildResult graph scopedPaths report))
 
 readAndParseIO ::
     GitOps IO ->

@@ -6,6 +6,7 @@ import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..), buildGraphA
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..), parseCliArgs, renderHelpText)
 import CabalDepGraph.Delta (metricDeltaFor, packageAnnotations, resolveDeltaRange)
+import CabalDepGraph.Discovery (filterDiscoveryScope)
 import CabalDepGraph.Error (appErrorToExitCode, appErrorToStderr, printAppErrorAndExit)
 import CabalDepGraph.Evolution (withEvolution, withEvolutionIO)
 import CabalDepGraph.Git (GitOps (..), mkGitOps, mkGitOpsWithRunner)
@@ -85,6 +86,7 @@ import CabalDepGraph.Types (
     Delta (..),
     DeltaAnnotation (..),
     DeltaRange (..),
+    DiscoveryScope (..),
     EvolutionPoint (..),
     EvolutionRange (..),
     EvolutionState (..),
@@ -94,6 +96,7 @@ import CabalDepGraph.Types (
     PackageInfo (..),
     PackageName,
     ParseError (..),
+    defaultDiscoveryScope,
     mkCommitSHA,
     mkModuleCount,
     mkPackageInfo,
@@ -1341,7 +1344,7 @@ spec = do
                         , ((rev, cabalPathIso), iso1Bytes)
                         ]
                 ops = mockGitOps store
-            case buildGraphAtRev ops rev of
+            case buildGraphAtRev ops defaultDiscoveryScope rev of
                 Left err ->
                     expectationFailure $
                         "expected Right but got Left: " <> show err
@@ -1379,7 +1382,7 @@ spec = do
                 badPath = "bad/bad.cabal"
                 store = Map.fromList [((rev, badPath), BC8.pack "not a valid cabal @@@@")]
                 ops = mockGitOps store
-            case buildGraphAtRev ops rev of
+            case buildGraphAtRev ops defaultDiscoveryScope rev of
                 Left _ ->
                     expectationFailure
                         "GRAPH_CONSTRUCTION-SC-007: expected Right (continue-on-error) but got Left — pipeline must not fail-fast on parse errors"
@@ -1419,7 +1422,7 @@ spec = do
                 ops = mockGitOps store
                 chainA = mkPackageName "chain-a"
                 chainB = mkPackageName "chain-b"
-            case buildGraphAtRev ops rev of
+            case buildGraphAtRev ops defaultDiscoveryScope rev of
                 Left _ ->
                     expectationFailure
                         "GRAPH_CONSTRUCTION-SC-007: expected Right (continue-on-error) but got Left — pipeline must continue after parse errors"
@@ -1478,7 +1481,7 @@ spec = do
                 chainA = mkPackageName "chain-a"
                 chainB = mkPackageName "chain-b"
             -- rev1: edge chain-a -> chain-b exists
-            case buildGraphAtRev opsRev1 rev1 of
+            case buildGraphAtRev opsRev1 defaultDiscoveryScope rev1 of
                 Left err ->
                     expectationFailure $
                         "rev1 expected Right but got Left: " <> show err
@@ -1486,7 +1489,7 @@ spec = do
                     outgoingDeps (gbrGraph result1) chainA
                         `shouldBe` Just (Set.singleton chainB)
             -- rev2: edge chain-a -> chain-b absent (chain-a v2 has no internal deps)
-            case buildGraphAtRev opsRev2 rev2 of
+            case buildGraphAtRev opsRev2 defaultDiscoveryScope rev2 of
                 Left err ->
                     expectationFailure $
                         "rev2 expected Right but got Left: " <> show err
@@ -1593,7 +1596,7 @@ spec = do
         -- Stub raises error "withEvolution: not implemented" → test fails.
         it "EVOLUTION_MODE-SC-001: ripple-report metric produces one point per commit in order" $
             let metric g = unRippleScore (rsTotalRipple (rrSummary (rippleReport g)))
-                result = withEvolution ops range metric
+                result = withEvolution ops defaultDiscoveryScope range metric
              in case result of
                     Left err ->
                         expectationFailure $
@@ -1618,7 +1621,7 @@ spec = do
                         error $
                             "impossible: blastRadius returned Left for evo-core: " <> show err
                     Right br -> brCount br
-                result = withEvolution ops range metric
+                result = withEvolution ops defaultDiscoveryScope range metric
              in case result of
                     Left err ->
                         expectationFailure $
@@ -1769,6 +1772,7 @@ spec = do
                         , cliDelta = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
 
             result <- runEvolutionCommand ioOps' opts
@@ -1821,6 +1825,7 @@ spec = do
                         , cliDelta = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
 
             resultB <- runEvolutionCommand ioOpsB optsB
@@ -1927,6 +1932,7 @@ spec = do
                         , cliDelta = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             resultNew <- runEvolutionCommand ioOpsNew optsNew
             case resultNew of
@@ -2043,6 +2049,7 @@ spec = do
                         , cliDelta = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             resultRm <- runEvolutionCommand ioOpsRm optsRm
             case resultRm of
@@ -2145,6 +2152,7 @@ spec = do
                         , cliDelta = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             resultJson <- runEvolutionCommand ioOpsJson optsJson
             case resultJson of
@@ -6830,6 +6838,7 @@ spec = do
                     , cliEvolution = Nothing
                     , cliOutput = Terminal NoColor
                     , cliLint = Nothing
+                    , cliDiscoveryScope = defaultDiscoveryScope
                     }
 
             jsonOpts cmd =
@@ -6839,6 +6848,7 @@ spec = do
                     , cliEvolution = Nothing
                     , cliOutput = Json
                     , cliLint = Nothing
+                    , cliDiscoveryScope = defaultDiscoveryScope
                     }
 
             htmlOpts cmd =
@@ -6848,6 +6858,7 @@ spec = do
                     , cliEvolution = Nothing
                     , cliOutput = Html
                     , cliLint = Nothing
+                    , cliDiscoveryScope = defaultDiscoveryScope
                     }
 
         -- ----------------------------------------------------------------
@@ -6966,6 +6977,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Just lintCfg
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case runOnGraph opts graph of
                 Left err ->
@@ -6998,6 +7010,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Just lintCfg
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case runOnGraph opts graph of
                 Left err ->
@@ -7025,6 +7038,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Just lintCfg
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case runOnGraph opts graph of
                 Left err ->
@@ -7054,6 +7068,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Just lintCfg
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case runOnGraph opts graph of
                 Left err ->
@@ -7104,6 +7119,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgCore, pkgAppBase], buildGraph [pkgCore, pkgLogging, pkgAppHead]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7154,6 +7170,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgRoot, pkgDepA], buildGraph [pkgRoot, pkgDepA, pkgDepB]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7199,6 +7216,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
                 allowedStatuses = ["CHANGED", "UNCHANGED", "NEW", "REMOVED"] :: [T.Text]
             case (buildGraph [pkgRootS, pkgDepAS], buildGraph [pkgRootS, pkgDepAS, pkgDepBS]) of
@@ -7292,6 +7310,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgLibA, pkgLibB, pkgConsumerBase], buildGraph [pkgLibA, pkgConsumerHead]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7371,6 +7390,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgHsA, pkgHsBBase], buildGraph [pkgHsA, pkgHsBHead]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7407,6 +7427,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             -- Same graph for both base and head: all scores identical → UNCHANGED
             case buildGraph [pkgHsStableA, pkgHsStableB] of
@@ -7441,6 +7462,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgHsExisting], buildGraph [pkgHsExisting, pkgHsNew]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7483,6 +7505,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             -- Base: hs-core has no dependents; head: hs-client depends on hs-core.
             case (buildGraph [pkgHsSingleCore, pkgHsClientBase], buildGraph [pkgHsSingleCore, pkgHsClientHead]) of
@@ -7518,6 +7541,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             -- Base has only hs-old-lib; head adds hs-brand-new → lookup in base fails → NEW.
             case (buildGraph [pkgHsOld], buildGraph [pkgHsOld, pkgHsBrand]) of
@@ -7562,6 +7586,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgRsLibX, pkgRsAppYBase], buildGraph [pkgRsLibX, pkgRsAppYHead]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7625,6 +7650,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             -- Base: no rs-new-lib; head adds it. rippleScore on baseGraph fails → NEW.
             case (buildGraph [pkgRsFoundation], buildGraph [pkgRsFoundation, pkgRsNewLib]) of
@@ -7695,6 +7721,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgRrBase, pkgRrConsumerBase], buildGraph [pkgRrBase, pkgRrConsumerHead]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7731,6 +7758,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             -- Same graph for both base and head: total ripple identical → UNCHANGED.
             case buildGraph [pkgRrStableA, pkgRrStableB] of
@@ -7778,6 +7806,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgHsRemoved, pkgHsSurvivor], buildGraph [pkgHsSurvivor]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7821,6 +7850,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgHsGhost, pkgHsAnchor], buildGraph [pkgHsAnchor]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -7870,6 +7900,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case ( buildGraph [pkgRsVanished, pkgRsConsumerBase2]
                  , buildGraph [pkgRsConsumerHead2]
@@ -7928,6 +7959,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case ( buildGraph [pkgRrOldLib, pkgRrSharedLib]
                  , buildGraph [pkgRrNewLib, pkgRrSharedLib]
@@ -7986,6 +8018,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Terminal NoColor
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case ( buildGraph [pkgRrTermOldLib, pkgRrTermSharedLib]
                  , buildGraph [pkgRrTermNewLib, pkgRrTermSharedLib]
@@ -8044,6 +8077,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Html
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case ( buildGraph [pkgRrHtmlOldLib, pkgRrHtmlSharedLib]
                  , buildGraph [pkgRrHtmlNewLib, pkgRrHtmlSharedLib]
@@ -8102,6 +8136,7 @@ spec = do
                         , cliEvolution = Nothing
                         , cliOutput = Json
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
             case (buildGraph [pkgRrRowShared], buildGraph [pkgRrRowShared, pkgRrRowZeroMod]) of
                 (Left e, _) -> expectationFailure $ "base buildGraph failed: " <> show e
@@ -8245,6 +8280,7 @@ spec = do
                         , cliDelta = Nothing
                         , cliOutput = Html
                         , cliLint = Nothing
+                        , cliDiscoveryScope = defaultDiscoveryScope
                         }
 
             it "EVOLUTION_MODE-SC-009: Html evolution output contains data-evolution-chart marker" $ do
@@ -8304,6 +8340,7 @@ spec = do
                             , cliDelta = Nothing
                             , cliOutput = Html
                             , cliLint = Nothing
+                            , cliDiscoveryScope = defaultDiscoveryScope
                             }
 
                 it "EVOLUTION_MODE-FR-006/SC-009: Html evolution output contains data-evolution-zoom marker" $ do
@@ -8385,6 +8422,7 @@ spec = do
                             , cliDelta = Nothing
                             , cliOutput = Html
                             , cliLint = Nothing
+                            , cliDiscoveryScope = defaultDiscoveryScope
                             }
 
                 it "EVOLUTION_MODE-EDGE-003/SC-016: Html evolution absent rows encode lifecycle state (not a bare numeric placeholder)" $ do
@@ -8554,6 +8592,266 @@ spec = do
                         , sha2T <> " REMOVED"
                         ]
 
+    -- -------------------------------------------------------------------
+    -- Discovery Scope Filters
+    -- -------------------------------------------------------------------
+    describe "CabalDepGraph.Discovery (filterDiscoveryScope)" $ do
+        let paths =
+                [ "libs/core/core.cabal"
+                , "libs/utils/utils.cabal"
+                , "examples/demo/demo.cabal"
+                , "test/fixtures/fixture.cabal"
+                , "root.cabal"
+                ]
+
+        -- DISCOVERY_SCOPE-SC-001: no filters keeps current behavior
+        it "DISCOVERY_SCOPE-SC-001: no filters returns all paths unchanged" $
+            filterDiscoveryScope defaultDiscoveryScope paths
+                `shouldBe` paths
+
+        -- DISCOVERY_SCOPE-SC-002: include filter narrows discovery set
+        it "DISCOVERY_SCOPE-SC-002: include narrows to matching paths" $
+            let scope = DiscoveryScope{dsInclude = ["libs/**/*"], dsExclude = []}
+             in filterDiscoveryScope scope paths
+                    `shouldBe` [ "libs/core/core.cabal"
+                               , "libs/utils/utils.cabal"
+                               ]
+
+        it "DISCOVERY_SCOPE-SC-002: multiple includes are OR'd" $
+            let scope = DiscoveryScope{dsInclude = ["libs/**/*", "root.*"], dsExclude = []}
+             in filterDiscoveryScope scope paths
+                    `shouldBe` [ "libs/core/core.cabal"
+                               , "libs/utils/utils.cabal"
+                               , "root.cabal"
+                               ]
+
+        -- DISCOVERY_SCOPE-SC-003: exclude filter removes paths from scope
+        it "DISCOVERY_SCOPE-SC-003: exclude removes matching paths" $
+            let scope = DiscoveryScope{dsInclude = [], dsExclude = ["examples/**/*"]}
+             in filterDiscoveryScope scope paths
+                    `shouldBe` [ "libs/core/core.cabal"
+                               , "libs/utils/utils.cabal"
+                               , "test/fixtures/fixture.cabal"
+                               , "root.cabal"
+                               ]
+
+        it "DISCOVERY_SCOPE-SC-003: multiple excludes are OR'd" $
+            let scope = DiscoveryScope{dsInclude = [], dsExclude = ["examples/**/*", "test/**/*"]}
+             in filterDiscoveryScope scope paths
+                    `shouldBe` [ "libs/core/core.cabal"
+                               , "libs/utils/utils.cabal"
+                               , "root.cabal"
+                               ]
+
+        -- DISCOVERY_SCOPE-SC-004: exclude wins on conflict
+        it "DISCOVERY_SCOPE-SC-004: exclude wins when path matches both include and exclude" $
+            let scope = DiscoveryScope{dsInclude = ["libs/**/*"], dsExclude = ["libs/utils/*"]}
+             in filterDiscoveryScope scope paths
+                    `shouldBe` ["libs/core/core.cabal"]
+
+        -- DISCOVERY_SCOPE-FR-002: deterministic precedence
+        it "DISCOVERY_SCOPE-FR-002: same inputs always yield same output" $
+            let scope = DiscoveryScope{dsInclude = ["libs/**/*"], dsExclude = ["libs/utils/*"]}
+                result1 = filterDiscoveryScope scope paths
+                result2 = filterDiscoveryScope scope paths
+             in result1 `shouldBe` result2
+
+    -- -------------------------------------------------------------------
+    -- Discovery Scope: CLI flag parsing
+    -- -------------------------------------------------------------------
+    describe "Discovery scope CLI flag parsing" $ do
+        it "parseCliArgs accepts --include flag" $
+            case parseCliArgs ["depth", "--include=libs/**/*"] of
+                Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                Right opts ->
+                    dsInclude (cliDiscoveryScope opts) `shouldBe` ["libs/**/*"]
+
+        it "parseCliArgs accepts --exclude flag" $
+            case parseCliArgs ["depth", "--exclude=examples/**/*"] of
+                Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                Right opts ->
+                    dsExclude (cliDiscoveryScope opts) `shouldBe` ["examples/**/*"]
+
+        it "parseCliArgs accepts multiple --include and --exclude flags" $
+            case parseCliArgs ["depth", "--include=libs/**/*", "--include=app/*", "--exclude=test/**/*"] of
+                Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                Right opts -> do
+                    dsInclude (cliDiscoveryScope opts) `shouldBe` ["libs/**/*", "app/*"]
+                    dsExclude (cliDiscoveryScope opts) `shouldBe` ["test/**/*"]
+
+        it "parseCliArgs rejects empty --include" $
+            parseCliArgs ["depth", "--include="] `shouldSatisfy` isLeft
+
+        it "parseCliArgs rejects empty --exclude" $
+            parseCliArgs ["depth", "--exclude="] `shouldSatisfy` isLeft
+
+        it "no scope flags yields default (empty) scope" $
+            case parseCliArgs ["depth"] of
+                Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                Right opts ->
+                    cliDiscoveryScope opts `shouldBe` defaultDiscoveryScope
+
+        it "renderHelpText mentions --include and --exclude" $ do
+            T.isInfixOf "--include" renderHelpText `shouldBe` True
+            T.isInfixOf "--exclude" renderHelpText `shouldBe` True
+            T.isInfixOf "exclude wins" renderHelpText `shouldBe` True
+
+    -- -------------------------------------------------------------------
+    -- Discovery Scope: buildGraphAtRev integration with mock GitOps
+    -- -------------------------------------------------------------------
+    describe "Discovery scope: buildGraphAtRev integration" $ do
+        let rev = mkRev "HEAD"
+            -- Two packages: libs/alpha.cabal and examples/beta.cabal
+            alphaBytes =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name: alpha"
+                        , "version: 0.1.0.0"
+                        , "library"
+                        , "  exposed-modules: Alpha"
+                        , "  build-depends: base >=4.17 && <5"
+                        , "  default-language: GHC2021"
+                        ]
+            betaBytes =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name: beta"
+                        , "version: 0.1.0.0"
+                        , "library"
+                        , "  exposed-modules: Beta"
+                        , "  build-depends: base >=4.17 && <5"
+                        , "  default-language: GHC2021"
+                        ]
+            store =
+                Map.fromList
+                    [ ((rev, "libs/alpha.cabal"), alphaBytes)
+                    , ((rev, "examples/beta.cabal"), betaBytes)
+                    ]
+            ops = mockGitOps store
+
+        -- DISCOVERY_SCOPE-SC-001: default scope includes all
+        it "DISCOVERY_SCOPE-SC-001: default scope builds graph from all cabal files" $
+            case buildGraphAtRev ops defaultDiscoveryScope rev of
+                Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                Right gbr -> do
+                    length (gbrCabalPaths gbr) `shouldBe` 2
+                    sort (gbrCabalPaths gbr)
+                        `shouldBe` ["examples/beta.cabal", "libs/alpha.cabal"]
+
+        -- DISCOVERY_SCOPE-SC-002: include narrows
+        it "DISCOVERY_SCOPE-SC-002: include scope limits graph to matching files" $
+            let scope = DiscoveryScope{dsInclude = ["libs/**/*"], dsExclude = []}
+             in case buildGraphAtRev ops scope rev of
+                    Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                    Right gbr -> do
+                        gbrCabalPaths gbr `shouldBe` ["libs/alpha.cabal"]
+
+        -- DISCOVERY_SCOPE-SC-003: exclude removes
+        it "DISCOVERY_SCOPE-SC-003: exclude scope removes matching files" $
+            let scope = DiscoveryScope{dsInclude = [], dsExclude = ["examples/**/*"]}
+             in case buildGraphAtRev ops scope rev of
+                    Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                    Right gbr -> do
+                        gbrCabalPaths gbr `shouldBe` ["libs/alpha.cabal"]
+
+        -- DISCOVERY_SCOPE-EDGE-001 / SC-007: empty scope error
+        it "DISCOVERY_SCOPE-EDGE-001: scope that excludes all files returns NoEligibleCabalFiles" $
+            let scope = DiscoveryScope{dsInclude = ["nonexistent/**/*"], dsExclude = []}
+             in case buildGraphAtRev ops scope rev of
+                    Left (NoEligibleCabalFiles _) -> pure ()
+                    Left err -> expectationFailure $ "expected NoEligibleCabalFiles but got: " <> show err
+                    Right _ -> expectationFailure "expected Left but got Right"
+
+    -- -------------------------------------------------------------------
+    -- Discovery Scope: duplicate semantics (GRAPH_CONSTRUCTION-EDGE-003)
+    -- -------------------------------------------------------------------
+    describe "Discovery scope: duplicate semantics" $ do
+        let rev = mkRev "HEAD"
+            -- Two packages with same name "foo" at different paths
+            fooBytes1 =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name: foo"
+                        , "version: 0.1.0.0"
+                        , "library"
+                        , "  exposed-modules: Foo"
+                        , "  build-depends: base >=4.17 && <5"
+                        , "  default-language: GHC2021"
+                        ]
+            fooBytes2 =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name: foo"
+                        , "version: 0.2.0.0"
+                        , "library"
+                        , "  exposed-modules: Foo2"
+                        , "  build-depends: base >=4.17 && <5"
+                        , "  default-language: GHC2021"
+                        ]
+            barBytes =
+                BC8.pack $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name: bar"
+                        , "version: 0.1.0.0"
+                        , "library"
+                        , "  exposed-modules: Bar"
+                        , "  build-depends: base >=4.17 && <5"
+                        , "  default-language: GHC2021"
+                        ]
+            store =
+                Map.fromList
+                    [ ((rev, "libs/foo.cabal"), fooBytes1)
+                    , ((rev, "examples/foo.cabal"), fooBytes2)
+                    , ((rev, "libs/bar.cabal"), barBytes)
+                    ]
+            ops = mockGitOps store
+
+        -- GRAPH_CONSTRUCTION-SC-018: duplicate in-scope is rejected
+        it "GRAPH_CONSTRUCTION-SC-018: duplicate package names in-scope are rejected" $
+            case buildGraphAtRev ops defaultDiscoveryScope rev of
+                Left (DuplicatePackage pn _ _) ->
+                    unPackageName pn `shouldBe` "foo"
+                Left err -> expectationFailure $ "expected DuplicatePackage but got: " <> show err
+                Right _ -> expectationFailure "expected Left but got Right"
+
+        -- GRAPH_CONSTRUCTION-SC-019: out-of-scope duplicate does not block
+        it "GRAPH_CONSTRUCTION-SC-019: out-of-scope duplicate does not block construction" $
+            let scope = DiscoveryScope{dsInclude = ["libs/**/*"], dsExclude = []}
+             in case buildGraphAtRev ops scope rev of
+                    Left err -> expectationFailure $ "expected Right but got Left: " <> show err
+                    Right gbr -> do
+                        -- Only libs/ paths are in scope
+                        sort (gbrCabalPaths gbr) `shouldBe` ["libs/bar.cabal", "libs/foo.cabal"]
+
+        -- GRAPH_CONSTRUCTION-SC-018 (with scope): in-scope duplicates still fail
+        it "GRAPH_CONSTRUCTION-SC-018: duplicates within include scope still fail" $
+            let scope = DiscoveryScope{dsInclude = ["**/foo.cabal"], dsExclude = []}
+             in case buildGraphAtRev ops scope rev of
+                    Left (DuplicatePackage pn _ _) ->
+                        unPackageName pn `shouldBe` "foo"
+                    Left err -> expectationFailure $ "expected DuplicatePackage but got: " <> show err
+                    Right _ -> expectationFailure "expected Left but got Right"
+
+    -- -------------------------------------------------------------------
+    -- Discovery Scope: AppError rendering
+    -- -------------------------------------------------------------------
+    describe "Discovery scope: error rendering" $ do
+        it "NoEligibleCabalFiles renders with scope details" $ do
+            let scope = DiscoveryScope{dsInclude = ["nonexistent/**/*"], dsExclude = ["examples/*"]}
+                msg = appErrorToStderr (NoEligibleCabalFiles scope)
+            T.isInfixOf "no eligible" msg `shouldBe` True
+            T.isInfixOf "nonexistent/**/*" msg `shouldBe` True
+            T.isInfixOf "examples/*" msg `shouldBe` True
+
+        it "NoEligibleCabalFiles maps to ExitFailure 1" $
+            let scope = DiscoveryScope{dsInclude = [], dsExclude = ["**/*"]}
+             in appErrorToExitCode (NoEligibleCabalFiles scope) `shouldBe` ExitFailure 1
+
 {- | Capture everything written to 'stderr' during the execution of @action@.
 
 Uses 'hDuplicate' to save the original stderr handle, then redirects stderr
@@ -8659,6 +8957,7 @@ appErrorLabel NoBaseBranch = "NoBaseBranch"
 appErrorLabel (MutuallyExclusiveFlags _ _) = "MutuallyExclusiveFlags"
 appErrorLabel LintWithoutThresholds = "LintWithoutThresholds"
 appErrorLabel (EvolutionNotSupported _) = "EvolutionNotSupported"
+appErrorLabel (NoEligibleCabalFiles _) = "NoEligibleCabalFiles"
 
 -- | Sample EvolutionPoint for functor law tests.
 sampleEP :: EvolutionPoint Int

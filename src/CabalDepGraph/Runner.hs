@@ -36,6 +36,7 @@ module CabalDepGraph.Runner (
 import CabalDepGraph.Build (GraphBuildResult (..), ParseReport (..))
 import CabalDepGraph.CabalParser (parseCabalFile)
 import CabalDepGraph.Cli (CliOptions (..), Command (..))
+import CabalDepGraph.Discovery (filterDiscoveryScope)
 import CabalDepGraph.Evolution (withEvolutionIO)
 import CabalDepGraph.Git (GitOps (..))
 import CabalDepGraph.Graph (DepGraph, buildGraph)
@@ -100,6 +101,7 @@ import CabalDepGraph.Types (
     AppError (..),
     Delta (..),
     DeltaAnnotation (..),
+    DiscoveryScope,
     EvolutionPoint (..),
     EvolutionState (..),
     EvolutionValue (..),
@@ -1098,7 +1100,8 @@ safeRunMetric ::
     Rev ->
     IO (Either AppError (Maybe Text))
 safeRunMetric ops opts rev = do
-    buildResult <- buildGraphAtRevIO ops rev
+    -- DISCOVERY_SCOPE-FR-003 / DISCOVERY_SCOPE-SC-006: same scope at every revision
+    buildResult <- buildGraphAtRevIO ops (cliDiscoveryScope opts) rev
     case buildResult of
         Left err -> pure (Left err)
         Right gbr -> forceMetric opts (gbrGraph gbr)
@@ -1262,26 +1265,34 @@ renderEvolutionJson pts =
         concatMap gatherNumbers arr
     gatherNumbers _ = []
 
--- | Build the dependency graph at a given revision in IO.
-buildGraphAtRevIO :: GitOps IO -> Rev -> IO (Either AppError GraphBuildResult)
-buildGraphAtRevIO ops rev = do
+{- | Build the dependency graph at a given revision in IO.
+DISCOVERY_SCOPE-FR-001 / DISCOVERY_SCOPE-FR-003: applies scope filtering.
+-}
+buildGraphAtRevIO :: GitOps IO -> DiscoveryScope -> Rev -> IO (Either AppError GraphBuildResult)
+buildGraphAtRevIO ops scope rev = do
     filesResult <- tryGitEither (listFiles ops rev)
     case filesResult of
         Left err -> pure (Left err)
         Right allFiles -> do
             let cabalPaths = filter (".cabal" `isSuffixOf`) allFiles
-            readResults <- mapM (readAndParseIO ops rev) cabalPaths
-            case sequence readResults of
-                Left err -> pure (Left err)
-                Right perFile -> do
-                    let (parseErrors, pkgs) = partitionEithers perFile
-                        report = case parseErrors of
-                            [] -> ParseClean
-                            e : es -> ParseWithErrors (e :| es)
-                    case buildGraph pkgs of
+            -- DISCOVERY_SCOPE-FR-001 / SC-003 / SC-015: apply scope in-process
+            let scopedPaths = filterDiscoveryScope scope cabalPaths
+            -- DISCOVERY_SCOPE-EDGE-001: empty scope error
+            case (cabalPaths, scopedPaths) of
+                (_ : _, []) -> pure (Left (NoEligibleCabalFiles scope))
+                _ -> do
+                    readResults <- mapM (readAndParseIO ops rev) scopedPaths
+                    case sequence readResults of
                         Left err -> pure (Left err)
-                        Right graph ->
-                            pure (Right (GraphBuildResult graph cabalPaths report))
+                        Right perFile -> do
+                            let (parseErrors, pkgs) = partitionEithers perFile
+                                report = case parseErrors of
+                                    [] -> ParseClean
+                                    e : es -> ParseWithErrors (e :| es)
+                            case buildGraph pkgs of
+                                Left err -> pure (Left err)
+                                Right graph ->
+                                    pure (Right (GraphBuildResult graph scopedPaths report))
 
 readAndParseIO ::
     GitOps IO ->

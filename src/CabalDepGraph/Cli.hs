@@ -18,9 +18,11 @@ import CabalDepGraph.Output.Types (ColorMode (..), OutputFormat (..))
 import CabalDepGraph.Types (
     AppError (..),
     DeltaRange (..),
+    DiscoveryScope (..),
     EvolutionRange (..),
     LintConfig (..),
     PackageName,
+    defaultDiscoveryScope,
     mkPackageName,
     mkRev,
  )
@@ -56,6 +58,8 @@ data CliOptions = CliOptions
     , cliEvolution :: !(Maybe EvolutionRange)
     , cliOutput :: !OutputFormat
     , cliLint :: !(Maybe LintConfig)
+    , cliDiscoveryScope :: !DiscoveryScope
+    -- ^ DISCOVERY_SCOPE-FR-001: include/exclude filters for .cabal discovery.
     }
     deriving (Show, Eq)
 
@@ -74,6 +78,10 @@ data Flags = Flags
     , fMaxDepWeight :: !(Maybe Int)
     , fMaxDepth :: !(Maybe Int)
     , fMaxIncrease :: !(Maybe Int)
+    , fInclude :: ![Text]
+    -- ^ DISCOVERY_SCOPE-FR-001: accumulated include glob patterns (repeatable).
+    , fExclude :: ![Text]
+    -- ^ DISCOVERY_SCOPE-FR-001: accumulated exclude glob patterns (repeatable).
     }
 
 emptyFlags :: Flags
@@ -89,6 +97,8 @@ emptyFlags =
         , fMaxDepWeight = Nothing
         , fMaxDepth = Nothing
         , fMaxIncrease = Nothing
+        , fInclude = []
+        , fExclude = []
         }
 
 ------------------------------------------------------------------------
@@ -108,6 +118,7 @@ parseCliArgs args
                 , cliEvolution = Nothing
                 , cliOutput = Terminal Auto
                 , cliLint = Nothing
+                , cliDiscoveryScope = defaultDiscoveryScope
                 }
 parseCliArgs (cmdStr : rest) = do
     let (flagArgs, positionals) = partitionArgs rest
@@ -153,6 +164,11 @@ parseCliArgs (cmdStr : rest) = do
             , cliEvolution = fEvolution fs
             , cliOutput = out
             , cliLint = lintCfg
+            , cliDiscoveryScope =
+                DiscoveryScope
+                    { dsInclude = fInclude fs
+                    , dsExclude = fExclude fs
+                    }
             }
 
 -- | Separate flag args (starting with @--@) from positional args.
@@ -198,6 +214,16 @@ applyFlag flag fs
         case parsePositiveOrZeroIntFlag "--max-increase" val of
             Left err -> Left err
             Right n -> Right fs{fMaxIncrease = Just n}
+    | Just val <- stripPrefix' "--include=" flag =
+        -- DISCOVERY_SCOPE-FR-001: repeatable include glob pattern.
+        if null val
+            then Left (GitError "--include requires a non-empty glob pattern")
+            else Right fs{fInclude = T.pack val : fInclude fs}
+    | Just val <- stripPrefix' "--exclude=" flag =
+        -- DISCOVERY_SCOPE-FR-001: repeatable exclude glob pattern.
+        if null val
+            then Left (GitError "--exclude requires a non-empty glob pattern")
+            else Right fs{fExclude = T.pack val : fExclude fs}
     | otherwise =
         Left (GitError (T.pack ("cabal-dep-graph: unknown flag: " <> flag)))
 
@@ -391,6 +417,14 @@ renderHelpText =
         , "  --html                      Output results as HTML."
         , "  --no-color                  Disable ANSI colour in terminal output."
         , "  --help, -h                  Show this help text and exit."
+        , ""
+        , "Discovery scope flags (repeatable, glob patterns):"
+        , "  --include=<glob>            Only discover .cabal files matching <glob>."
+        , "  --exclude=<glob>            Skip .cabal files matching <glob>."
+        , ""
+        , "  Precedence: exclude wins. If a path matches both --include and --exclude,"
+        , "  it is excluded. With no --include, all .cabal files are eligible before"
+        , "  --exclude is applied. Patterns use glob syntax (e.g. libs/**/* or test/*)."
         , ""
         , "Lint flags (require --lint):"
         , "  --lint                      Enable lint mode (requires at least one threshold)."

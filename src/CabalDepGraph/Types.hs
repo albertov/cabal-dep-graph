@@ -60,6 +60,10 @@ module CabalDepGraph.Types (
     -- * LintViolation
     LintViolation (..),
 
+    -- * DiscoveryScope
+    DiscoveryScope (..),
+    defaultDiscoveryScope,
+
     -- * AppError
     AppError (..),
 ) where
@@ -248,6 +252,32 @@ data LintViolation = LintViolation
     deriving (Show, Eq)
 
 ------------------------------------------------------------------------
+-- Discovery scope
+------------------------------------------------------------------------
+
+{- | User-provided include/exclude glob patterns for .cabal file discovery.
+
+DISCOVERY_SCOPE-FR-001: path-scope filters for graph construction.
+DISCOVERY_SCOPE-FR-002: deterministic include/exclude precedence.
+
+Semantics (exclude wins on conflict):
+  1. If includes are non-empty, only paths matching at least one include are eligible.
+  2. Any path matching at least one exclude is removed, regardless of includes.
+  3. Empty scope (no includes, no excludes) = all paths eligible.
+-}
+data DiscoveryScope = DiscoveryScope
+    { dsInclude :: ![Text]
+    -- ^ Include glob patterns. Empty = include all.
+    , dsExclude :: ![Text]
+    -- ^ Exclude glob patterns. Exclude wins on conflict.
+    }
+    deriving (Show, Eq)
+
+-- | Default scope: no filters, all .cabal files eligible.
+defaultDiscoveryScope :: DiscoveryScope
+defaultDiscoveryScope = DiscoveryScope{dsInclude = [], dsExclude = []}
+
+------------------------------------------------------------------------
 -- Application errors
 ------------------------------------------------------------------------
 
@@ -262,4 +292,6 @@ data AppError
     | MutuallyExclusiveFlags !Text !Text
     | LintWithoutThresholds
     | EvolutionNotSupported !Text
+    | -- | DISCOVERY_SCOPE-EDGE-001: scope filters eliminated all .cabal candidates.
+      NoEligibleCabalFiles !DiscoveryScope
     deriving (Show, Eq)
